@@ -153,10 +153,12 @@ export function confirmationEmail(
     calendar?: { google: string; outlook: string };
     /** Member: the QR codes were issued because the committee validated the membership. */
     member?: boolean;
+    /** Free event: the member claim could not be validated and an admin accepted the registration as a non-member. */
+    convertedFromMember?: boolean;
     manage?: ManageInfo;
   } & Common,
 ) {
-  const { event, registrantName, participants, calendar, member, manage, contact, origin } = args;
+  const { event, registrantName, participants, calendar, member, convertedFromMember, manage, contact, origin } = args;
   const cards = participants
     .map(
       (p, i) =>
@@ -187,7 +189,12 @@ export function confirmationEmail(
     callout(
       member
         ? `<strong style="color:#14532D;">Keanggotaan Anda telah divalidasi dan pendaftaran Anda DITERIMA.</strong> QR Code untuk check-in ada di bawah.`
-        : `<strong style="color:#14532D;">Pendaftaran Anda telah DITERIMA.</strong> QR Code untuk check-in ada di bawah.`,
+        : convertedFromMember
+          ? `<strong style="color:#14532D;">Pendaftaran Anda telah DITERIMA sebagai non-anggota.</strong> Keanggotaan Anda belum dapat kami validasi, sehingga pendaftaran dicatat sebagai non-anggota. Karena acara ini gratis, tiket Anda tetap berlaku dan tidak ada biaya. QR Code untuk check-in ada di bawah.` +
+            (contact
+              ? `<br><br>Jika Anda yakin sudah terdaftar sebagai anggota, silakan hubungi panitia di ${mail(contact)}.`
+              : "")
+          : `<strong style="color:#14532D;">Pendaftaran Anda telah DITERIMA.</strong> QR Code untuk check-in ada di bawah.`,
       "#16A34A",
       "#F0FDF4",
       "#166534",
@@ -209,7 +216,7 @@ export function confirmationEmail(
     rulesSection(event) +
     para("Terima kasih atas partisipasi Anda. Sampai bertemu di acara.", "8px 0 0 0");
 
-  const subject = `${manage?.updated ? "Pembaruan " : ""}Konfirmasi Pendaftaran ${event.title} – ${formatLongDate(event.starts_at)}`;
+  const subject = `${manage?.updated ? "Pembaruan " : ""}Konfirmasi Pendaftaran ${event.title} – ${formatLongDate(event.starts_at)}${convertedFromMember ? " (sebagai Non-anggota)" : ""}`;
   const html = emailShell({
     subject,
     label: "Konfirmasi Pendaftaran",

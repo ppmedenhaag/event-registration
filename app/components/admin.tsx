@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ArrowLeftIcon, CheckCircleIcon, TrashIcon, XCircleIcon } from "@heroicons/react/24/outline";
+import { ArrowLeftIcon, ArrowsRightLeftIcon, CheckCircleIcon, TrashIcon, XCircleIcon } from "@heroicons/react/24/outline";
 import { Link, useFetcher } from "react-router";
 
 import { ConfirmDialog, type ConfirmConfig } from "~/components/ConfirmDialog";
@@ -195,6 +195,64 @@ export function Flash({ result }: { result?: { ok: boolean; message: string } | 
   return <Notice result={result} className="mb-4" />;
 }
 
+/**
+ * Free event, member claim that could not be validated: accept the registration as a non-member instead of rejecting it.
+ * Renders nothing when the event is paid; disabled with a hint when the non-member quota cannot hold this registration.
+ * The server re-checks both (convertMemberToNonMember), this is only guidance.
+ */
+export function ConvertToNonMemberButton({
+  registrationId,
+  name,
+  seats,
+  eventFree,
+  nonMemberRemaining,
+  size = "sm",
+  fullWidthOnMobile = false,
+}: {
+  registrationId: string;
+  name: string;
+  seats: number;
+  eventFree: boolean;
+  nonMemberRemaining: number;
+  size?: "sm" | "md";
+  fullWidthOnMobile?: boolean;
+}) {
+  if (!eventFree) return null;
+  const fits = nonMemberRemaining >= seats;
+  return (
+    <span className={`inline-flex flex-wrap items-center gap-x-3 gap-y-1 ${fullWidthOnMobile ? "w-full md:w-auto" : ""}`}>
+      <ActionButton
+        intent="convert-to-nonmember"
+        registrationId={registrationId}
+        label="Terima sebagai non-anggota"
+        icon={ArrowsRightLeftIcon}
+        tone="neutral"
+        size={size}
+        fullWidthOnMobile={fullWidthOnMobile}
+        disabled={!fits}
+        confirm={{
+          title: "Terima sebagai non-anggota",
+          description: (
+            <>
+              Keanggotaan <strong>{name}</strong> tidak dapat divalidasi, tetapi acara ini gratis. Pendaftaran akan diterima
+              sebagai <strong>non-anggota</strong> ({seats} kursi dipindah ke kuota non-anggota), QR Code langsung dikirim, dan
+              email menjelaskan bahwa keanggotaan belum dapat divalidasi.
+            </>
+          ),
+          confirmLabel: "Ya, terima sebagai non-anggota",
+          tone: "info",
+          icon: ArrowsRightLeftIcon,
+        }}
+      />
+      {fits ? null : (
+        <span className="text-xs text-amber-700">
+          Kuota non-anggota tersisa {nonMemberRemaining}, dibutuhkan {seats}.
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Trash icon button with a red yes/no confirmation naming the registrant. Permanent; written to the audit log. */
 export function DeleteRegistrationButton({ registrationId, name }: { registrationId: string; name: string }) {
   return (
@@ -237,6 +295,7 @@ export function ActionButton({
   size = "sm",
   fullWidthOnMobile = false,
   iconOnly = false,
+  disabled = false,
 }: {
   intent: string;
   registrationId?: string;
@@ -250,6 +309,7 @@ export function ActionButton({
   fullWidthOnMobile?: boolean;
   /** Square red-outline icon button (label becomes the aria-label/tooltip), e.g. the trash button. */
   iconOnly?: boolean;
+  disabled?: boolean;
 }) {
   const fetcher = useFetcher<{ ok: boolean; message: string }>();
   const [asking, setAsking] = useState(false);
@@ -261,7 +321,7 @@ export function ActionButton({
     <span className={`inline-flex flex-wrap items-center gap-x-3 gap-y-2 ${fullWidthOnMobile ? "w-full md:w-auto" : ""}`}>
       <button
         type="button"
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={() => (confirm ? setAsking(true) : submit())}
         aria-label={iconOnly ? label : undefined}
         title={iconOnly ? label : undefined}

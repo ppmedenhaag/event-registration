@@ -67,6 +67,9 @@ export interface RegistrationRow {
   confirmed_by: string | null;
   membership_verified_at: string | null;
   membership_verified_by: string | null;
+  /** Set when an admin accepted a member claim as a non-member (free event only); is_member is 0 from then on. */
+  converted_from_member_at: string | null;
+  converted_by: string | null;
   consent_at: string | null;
   privacy_version: string | null;
   media_consent_at: string | null;

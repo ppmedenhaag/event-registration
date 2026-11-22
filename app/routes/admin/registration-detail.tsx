@@ -21,12 +21,13 @@ import {
   UsersIcon,
   XCircleIcon,
 } from "@heroicons/react/24/outline";
-import { ActionButton, DeleteRegistrationButton, DetailList, EmptyState, PageHeader, Panel, PaymentBadge, StatusBadge } from "~/components/admin";
+import { ActionButton, ConvertToNonMemberButton, DeleteRegistrationButton, DetailList, EmptyState, PageHeader, Panel, PaymentBadge, StatusBadge } from "~/components/admin";
 import { buttonClass } from "~/components/ui";
 import { handleAdminIntent } from "~/lib/admin-actions.server";
 import { adminEmailContext } from "~/lib/admin-context";
 import { auditFor, emailLogFor } from "~/lib/admin.server";
-import { getParticipants, getRegistration } from "~/lib/db.server";
+import { getEventById, getParticipants, getRegistration } from "~/lib/db.server";
+import { quotaSummary } from "~/lib/registration.server";
 import { getAppEnv } from "~/lib/env.server";
 import { AGE_GROUP_SHORT, GENDER_LABEL, formatDateTime, formatEuro } from "~/lib/format";
 
@@ -39,10 +40,14 @@ export async function loader({ params }: Route.LoaderArgs) {
     emailLogFor(env.DB, reg.id),
     auditFor(env.DB, reg.id),
   ]);
+  const event = reg.status === "pending_membership" || reg.status === "rejected_membership" ? await getEventById(env.DB, reg.event_id) : null;
+  const quota = event ? await quotaSummary(env.DB, event) : null;
+  // Guidance for the "accept as non-member" button; the server re-checks price and quota.
+  const convert = { eventFree: event?.price_non_member_cents === 0, nonMemberRemaining: quota?.nonMember.remaining ?? 0 };
   const nowIso = new Date().toISOString();
   const effectiveStatus =
     reg.status === "pending_payment" && reg.pay_deadline && reg.pay_deadline <= nowIso ? "expired" : reg.status;
-  return { reg, participants, emails, audit, effectiveStatus, canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment" };
+  return { reg, participants, emails, audit, effectiveStatus, convert, canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment" };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -62,7 +67,7 @@ const EMAIL_LABEL: Record<string, string> = {
 };
 
 export default function RegistrationDetail({ loaderData }: Route.ComponentProps) {
-  const { reg, participants, emails, audit, effectiveStatus, canConfirm } = loaderData;
+  const { reg, participants, emails, audit, effectiveStatus, convert, canConfirm } = loaderData;
   const [showTickets, setShowTickets] = useState(false);
 
   return (
@@ -95,6 +100,17 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                   `${reg.is_member ? "Anggota PPME Den Haag" : "Non-anggota"} · ${reg.source === "manual" ? "manual" : "online"}`,
                 ],
                 ["Didaftarkan", <span className="tabular-nums">{formatDateTime(reg.created_at)}</span>],
+                ...(reg.converted_from_member_at
+                  ? ([
+                      [
+                        "Klaim keanggotaan",
+                        <span className="text-amber-700">
+                          Mendaftar sebagai anggota; diterima sebagai non-anggota oleh {reg.converted_by} (
+                          {formatDateTime(reg.converted_from_member_at)})
+                        </span>,
+                      ],
+                    ] as [string, React.ReactNode][])
+                  : []),
                 [
                   "Persetujuan privasi",
                   <>
@@ -116,6 +132,14 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                       <XCircleIcon className="mt-px size-5 shrink-0" aria-hidden="true" />
                       <span>Pendaftaran ditolak: keanggotaan tidak valid.</span>
                     </span>
+                    <span className="flex flex-wrap gap-2">
+                    <ConvertToNonMemberButton
+                      registrationId={reg.id}
+                      name={reg.registrant_name}
+                      seats={reg.seats}
+                      eventFree={convert.eventFree}
+                      nonMemberRemaining={convert.nonMemberRemaining}
+                    />
                     <ActionButton
                       intent="verify-membership"
                       registrationId={reg.id}
@@ -134,6 +158,7 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                         icon: CheckBadgeIcon,
                       }}
                     />
+                    </span>
                   </div>
                 ) : reg.status === "pending_membership" ? (
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -159,6 +184,13 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                           tone: "info",
                           icon: CheckBadgeIcon,
                         }}
+                      />
+                      <ConvertToNonMemberButton
+                        registrationId={reg.id}
+                        name={reg.registrant_name}
+                        seats={reg.seats}
+                        eventFree={convert.eventFree}
+                        nonMemberRemaining={convert.nonMemberRemaining}
                       />
                       <ActionButton
                         intent="reject-membership"
