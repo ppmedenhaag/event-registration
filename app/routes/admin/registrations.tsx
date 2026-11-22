@@ -14,13 +14,14 @@ import {
 } from "@heroicons/react/24/outline";
 
 import type { Route } from "./+types/registrations";
-import { ActionButton, DeleteRegistrationButton, EmptyState, PageHeader, Panel, StatusBadge } from "~/components/admin";
+import { ActionButton, ConvertToNonMemberButton, DeleteRegistrationButton, EmptyState, PageHeader, Panel, StatusBadge } from "~/components/admin";
 import { ListboxSelect, TextField, type SelectOption } from "~/components/forms";
 import { buttonClass } from "~/components/ui";
 import { handleAdminIntent } from "~/lib/admin-actions.server";
 import { adminEmailContext } from "~/lib/admin-context";
 import { listRegistrations, type RegistrationFilters } from "~/lib/admin.server";
 import { getEventBySlug } from "~/lib/db.server";
+import { quotaSummary } from "~/lib/registration.server";
 import { getAppEnv } from "~/lib/env.server";
 import { formatDateTime, formatEuro, PAYMENT_STATUS_LABEL } from "~/lib/format";
 import type { RegistrationListRow } from "~/lib/admin.server";
@@ -45,7 +46,9 @@ export async function loader({ url }: Route.LoaderArgs) {
   const event = await getEventBySlug(env.DB, env.DEFAULT_EVENT_SLUG ?? "");
   if (!event) throw data("Acara tidak ditemukan.", { status: 404 });
   const filters = filtersFrom(url);
-  return { filters, ...(await listRegistrations(env.DB, event, filters)) };
+  const [list, quota] = await Promise.all([listRegistrations(env.DB, event, filters), quotaSummary(env.DB, event)]);
+  // Guidance for the "accept as non-member" button (free event + room in the non-member quota); the server re-checks.
+  return { filters, ...list, convert: { eventFree: event.price_non_member_cents === 0, nonMemberRemaining: quota.nonMember.remaining } };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -63,7 +66,7 @@ function rowActions(r: RegistrationListRow) {
   };
 }
 
-function RowActions({ r }: { r: RegistrationListRow }) {
+function RowActions({ r, convert }: { r: RegistrationListRow; convert: { eventFree: boolean; nonMemberRemaining: number } }) {
   const a = rowActions(r);
   const name = r.registrant_name;
   return (
@@ -92,6 +95,17 @@ function RowActions({ r }: { r: RegistrationListRow }) {
           }}
         />
       ) : null}
+      {a.revive ? (
+        <ConvertToNonMemberButton
+          registrationId={r.id}
+          name={name}
+          seats={r.seats}
+          eventFree={convert.eventFree}
+          nonMemberRemaining={convert.nonMemberRemaining}
+          size="md"
+          fullWidthOnMobile
+        />
+      ) : null}
       {a.member ? (
         <>
           <ActionButton
@@ -115,6 +129,17 @@ function RowActions({ r }: { r: RegistrationListRow }) {
               icon: CheckBadgeIcon,
             }}
           />
+          {r.status === "pending_membership" ? (
+            <ConvertToNonMemberButton
+              registrationId={r.id}
+              name={name}
+              seats={r.seats}
+              eventFree={convert.eventFree}
+              nonMemberRemaining={convert.nonMemberRemaining}
+              size="md"
+              fullWidthOnMobile
+            />
+          ) : null}
           <ActionButton
             intent="reject-membership"
             registrationId={r.id}
@@ -235,7 +260,7 @@ function FilterForm({ filters }: { filters: RegistrationFilters }) {
 }
 
 export default function Registrations({ loaderData }: Route.ComponentProps) {
-  const { rows, total, page, pageSize, filters } = loaderData;
+  const { rows, total, page, pageSize, filters, convert } = loaderData;
   const [params] = useSearchParams();
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const withPage = (n: number) => {
@@ -297,7 +322,7 @@ export default function Registrations({ loaderData }: Route.ComponentProps) {
                     </div>
                   </Link>
                   <div className="px-4 pb-4">
-                    <RowActions r={r} />
+                    <RowActions r={r} convert={convert} />
                   </div>
                 </li>
               ))}
@@ -354,7 +379,7 @@ export default function Registrations({ loaderData }: Route.ComponentProps) {
                     </tr>
                     <tr>
                       <td colSpan={7} className="px-4 pt-1 pb-4 sm:px-5">
-                        <RowActions r={r} />
+                        <RowActions r={r} convert={convert} />
                       </td>
                     </tr>
                   </tbody>

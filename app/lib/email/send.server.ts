@@ -65,7 +65,8 @@ async function buildEmail(db: D1Database, cfg: EmailConfig, registrationId: stri
     updated:
       !!reg.updated_at &&
       (!reg.paid_at || reg.updated_at > reg.paid_at) &&
-      (!reg.membership_verified_at || reg.updated_at > reg.membership_verified_at),
+      (!reg.membership_verified_at || reg.updated_at > reg.membership_verified_at) &&
+      (!reg.converted_from_member_at || reg.updated_at > reg.converted_from_member_at),
   };
   const rev = reg.edit_rev;
 
@@ -111,6 +112,7 @@ async function buildEmail(db: D1Database, cfg: EmailConfig, registrationId: stri
       })),
       calendar: calendarLinks(event),
       member: reg.is_member === 1,
+      convertedFromMember: !!reg.converted_from_member_at && reg.is_member === 0,
       manage,
       contact: cfg.replyTo,
       origin: cfg.publicUrl,

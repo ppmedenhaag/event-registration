@@ -1,4 +1,4 @@
-import { auditStatement, getParticipants, getRegistration } from "./db.server";
+import { SEATS_USED_SQL, auditStatement, getEventById, getParticipants, getRegistration, seatsUsed } from "./db.server";
 import { newTicketToken } from "./ids";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; message: string };
@@ -174,6 +174,103 @@ export async function setMembershipVerified(
   ]);
   if ((res[0].meta.changes ?? 0) !== 1) return { ok: false, message: "Bukan pendaftaran anggota yang sudah diterima." };
   return { ok: true, message: verified ? "Keanggotaan ditandai terverifikasi." : "Tanda verifikasi dihapus." };
+}
+
+/**
+ * Free event only: the member claim cannot be validated, but the admin accepts the registration as a NON-member instead of
+ * rejecting it. The registration moves from the member to the non-member quota group (all seats at once), becomes
+ * accepted + 'free', the participants get ticket codes and the QR (`confirmation`) email is queued, all in ONE batch.
+ * Every condition is also checked in SQL (status, `edit_rev`, price 0, non-member seats still available), so a concurrent
+ * verify / reject / self-edit / last-seat registration makes the UPDATE a no-op and nothing is half-written.
+ * `converted_from_member_at` / `converted_by` let the QR email explain the change (it is rendered later, from DB state).
+ * Two starting points, like activateMember: 'pending_membership' (normal flow) and 'rejected_membership' (the admin
+ * rejected the claim earlier and now accepts the person as a non-member instead). A rejected registration released its
+ * seat and its email, so besides the quota the email must not be taken by another active registration (the unique index
+ * is the backstop for a race). The caller sends the queued email (admin Worker) or the cron sweeps it.
+ */
+export async function convertMemberToNonMember(
+  db: D1Database,
+  registrationId: string,
+  actor: string,
+  now = new Date(),
+): Promise<ActionResult & { activated?: true }> {
+  const nowIso = now.toISOString();
+  const reg = await getRegistration(db, registrationId);
+  const from = reg?.status;
+  if (!reg || !reg.is_member || (from !== "pending_membership" && from !== "rejected_membership")) {
+    return { ok: false, message: "Pendaftaran tidak ditemukan atau statusnya sudah berubah." };
+  }
+  const fromParticipant = from === "pending_membership" ? "pending_membership" : "rejected";
+  const event = await getEventById(db, reg.event_id);
+  if (!event) return { ok: false, message: "Acara tidak ditemukan." };
+  if (event.price_non_member_cents !== 0) {
+    return { ok: false, message: "Hanya tersedia untuk acara gratis. Acara ini berbayar untuk non-anggota." };
+  }
+  const used = await seatsUsed(db, reg.event_id, false, nowIso);
+  const free = Math.max(0, event.quota_non_member - used);
+  if (reg.seats > free) {
+    return { ok: false, message: `Kuota non-anggota tidak cukup: tersisa ${free} kursi, dibutuhkan ${reg.seats}.` };
+  }
+  if (from === "rejected_membership" && reg.email) {
+    const clash = await db
+      .prepare(
+        `SELECT 1 AS x FROM registrations WHERE event_id = ? AND lower(email) = lower(?) AND id != ?
+           AND status IN ('accepted', 'pending_payment', 'pending_membership')`,
+      )
+      .bind(reg.event_id, reg.email, registrationId)
+      .first();
+    if (clash) return { ok: false, message: "Email ini sudah dipakai pendaftaran aktif lain; tidak dapat diaktifkan kembali." };
+  }
+  const participants = await getParticipants(db, registrationId);
+  if (participants.length !== reg.people || participants.some((p) => p.status !== fromParticipant)) {
+    return { ok: false, message: "Data peserta tidak sesuai. Muat ulang halaman dan periksa data terlebih dahulu." };
+  }
+
+  const converted = `EXISTS (SELECT 1 FROM registrations WHERE id = ? AND is_member = 0 AND status = 'accepted'
+    AND converted_from_member_at = ? AND converted_by = ?)`;
+  let res: D1Result[];
+  try {
+    res = await db.batch([
+      db
+        .prepare(
+          `UPDATE registrations SET is_member = 0, status = 'accepted', payment_status = 'free',
+             converted_from_member_at = ?, converted_by = ?, updated_at = ?
+           WHERE id = ? AND is_member = 1 AND status = ? AND edit_rev IS ?
+             AND (SELECT price_non_member_cents FROM events WHERE id = registrations.event_id) = 0
+             AND (${SEATS_USED_SQL}) + registrations.seats <= (SELECT quota_non_member FROM events WHERE id = registrations.event_id)`,
+        )
+        .bind(nowIso, actor, nowIso, registrationId, from, reg.edit_rev, reg.event_id, 0, nowIso),
+      ...participants.map((p) =>
+        db
+          .prepare(`UPDATE participants SET status = 'accepted', qr_token = ? WHERE id = ? AND status = ? AND ${converted}`)
+          .bind(newTicketToken(), p.id, fromParticipant, registrationId, nowIso, actor),
+      ),
+      db
+        .prepare(
+          `INSERT INTO email_log (registration_id, kind, status, attempts, updated_at)
+           SELECT ?, 'confirmation', 'pending', 0, ? WHERE ${converted}
+           ON CONFLICT (registration_id, kind) DO UPDATE SET status = 'pending', attempts = 0, sent_at = NULL,
+             last_error = NULL, provider_id = NULL, updated_at = excluded.updated_at`,
+        )
+        .bind(registrationId, nowIso, registrationId, nowIso, actor),
+      db
+        .prepare(
+          `INSERT INTO audit_log (at, actor, action, target, detail)
+           SELECT ?, ?, 'membership.convert', ?, ? WHERE ${converted}`,
+        )
+        .bind(nowIso, actor, registrationId, JSON.stringify({ from, seats: reg.seats }), registrationId, nowIso, actor),
+    ]);
+  } catch {
+    return { ok: false, message: "Gagal mengubah pendaftaran (email sudah dipakai pendaftaran lain?)." };
+  }
+  if ((res[0].meta.changes ?? 0) !== 1) {
+    return { ok: false, message: "Status pendaftaran atau kuota non-anggota berubah. Muat ulang halaman dan coba lagi." };
+  }
+  return {
+    ok: true,
+    activated: true,
+    message: "Pendaftaran diterima sebagai non-anggota (acara gratis); QR Code dikirim.",
+  };
 }
 
 /**

@@ -20,7 +20,7 @@ import { emailConfig, type AppEnv } from "./config.server";
 import { audit, getEventBySlug } from "./db.server";
 import { deliverEmail, type EmailKind } from "./email/send.server";
 import { runDeadlineJob } from "./jobs.server";
-import { confirmPayment, deleteRegistration, rejectMembership, setMembershipVerified } from "./payments.server";
+import { confirmPayment, convertMemberToNonMember, deleteRegistration, rejectMembership, setMembershipVerified } from "./payments.server";
 
 export type AdminActionResult = { ok: boolean; message: string };
 
@@ -51,6 +51,18 @@ export async function handleAdminIntent(env: AppEnv, actor: string, form: FormDa
       // The member is accepted and the ticket codes exist. The QR email is already queued in the outbox; try to send it
       // right away (one registration per click, so one Worker invocation only generates this family's QR codes). When
       // that fails or is skipped, the 5-minute cron sweeps it (in small batches, see runDeadlineJob).
+      const mail = await deliverEmail(env.DB, cfg, id, "confirmation");
+      return {
+        ok: true,
+        message: mail.ok
+          ? `${res.message}${mail.skipped ? " (email sedang diproses)" : ""}`
+          : `${res.message} Namun email QR gagal dikirim (${mail.error}); sistem akan mencoba lagi otomatis.`,
+      };
+    }
+    case "convert-to-nonmember": {
+      const res = await convertMemberToNonMember(env.DB, id, actor);
+      if (!res.ok || !res.activated) return res;
+      // Same as a member validation: the QR email is queued; send it now, the cron is the fallback.
       const mail = await deliverEmail(env.DB, cfg, id, "confirmation");
       return {
         ok: true,
