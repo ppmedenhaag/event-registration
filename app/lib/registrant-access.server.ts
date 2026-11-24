@@ -28,8 +28,8 @@ import {
  * Registrant access to "Pendaftaran saya" (/e/<slug>/pendaftaran-saya). Same PIN design as the admin login
  * (login-codes.server.ts): 6 digits, 10 minutes, 5 attempts, newest code only, 1/min + 5/h per email, every request
  * behind Turnstile (checked by the route). Differences:
- *  - scoped to one event: a code is only issued when that email has an ACTIVE registration (accepted / pending_payment)
- *    for the event; otherwise nothing is sent and the answer is the same (no registration enumeration);
+ *  - scoped to one event: a code is only issued when that email has an ACTIVE registration (accepted / pending_payment /
+ *    pending_membership) for the event; otherwise nothing is sent and the answer is the same (no registration enumeration);
  *  - own tables (registrant_login_codes / registrant_sessions) and own cookie, so a registrant session can never be
  *    mistaken for an admin session;
  *  - sessions last 2 hours (absolute).
@@ -41,7 +41,7 @@ const COOKIE_INSECURE = "ppme_reg";
 const cookieName = (secure: boolean) => (secure ? COOKIE_SECURE : COOKIE_INSECURE);
 
 export const ACTIVE_REGISTRATION_SQL = `SELECT 1 FROM registrations
-  WHERE event_id = ?1 AND lower(email) = ?2 AND status IN ('accepted', 'pending_payment')`;
+  WHERE event_id = ?1 AND lower(email) = ?2 AND status IN ('accepted', 'pending_payment', 'pending_membership')`;
 
 export const registrantPath = (slug: string) => `/e/${slug}/pendaftaran-saya`;
 
