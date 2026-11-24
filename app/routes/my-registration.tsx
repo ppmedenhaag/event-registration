@@ -10,7 +10,7 @@ import { Callout, Eyebrow, Logo, Spinner, buttonClass } from "~/components/ui";
 import { normalizeEmail } from "~/lib/admins.server";
 import { isSameOrigin, requestMeta } from "~/lib/auth.server";
 import { bankConfigured, bankInfo, emailConfig, featureEnabled, isDev } from "~/lib/config.server";
-import { getEventBySlug, getParticipants } from "~/lib/db.server";
+import { childrenRemaining, getEventBySlug, getParticipants } from "~/lib/db.server";
 import { deliverEmail } from "~/lib/email/send.server";
 import { getAppEnv } from "~/lib/env.server";
 import { CODE_COOLDOWN_MS, CODE_TTL_MS, isValidEmail } from "~/lib/login-codes.server";
@@ -24,6 +24,7 @@ import {
   requestRegistrantCode,
   verifyRegistrantCode,
 } from "~/lib/registrant-access.server";
+import { publicChildrenLeft } from "~/lib/registration.server";
 import { cancelOwnRegistration, getActiveRegistrationByEmail, lockMessage, selfEditState, updateOwnRegistration } from "~/lib/self-service.server";
 import { verifyTurnstile } from "~/lib/turnstile.server";
 import { selfEditSchema, formToSelfEditDraft, toFieldErrors } from "~/lib/validation";
@@ -92,6 +93,7 @@ export async function loader({ request, params, url }: Route.LoaderArgs) {
     state: state.editable
       ? state
       : { editable: false as const, message: lockMessage(state.reason), paid: state.reason === "paid" },
+    childrenLeft: publicChildrenLeft(event, await childrenRemaining(env.DB, event, new Date().toISOString())),
     canAdd: event.self_add_allowed === 1,
     // Cancelling follows the same window as editing (freeze once registration closes, decision 14 Nov 2026).
     canCancel: state.editable,
@@ -162,8 +164,16 @@ export async function action({ request, params, url }: Route.ActionArgs) {
     });
     if (!res.ok) {
       return data<ActionData>(
-        { step: "save", result: { ok: false, message: res.message, errors: {} } },
-        { status: res.reason === "quota" || res.reason === "stale" ? 409 : 400 },
+        {
+          step: "save",
+          result: {
+            ok: false,
+            message: res.message,
+            errors: {},
+            ...(res.reason === "children_quota" ? { childrenLeft: Math.min(res.childrenLeft, event.max_family) } : {}),
+          },
+        },
+        { status: res.reason === "quota" || res.reason === "children_quota" || res.reason === "stale" ? 409 : 400 },
       );
     }
     if (!res.changed) {
@@ -261,6 +271,7 @@ export default function MyRegistrationPage({ loaderData }: Route.ComponentProps)
           participants={d.participants}
           state={d.state}
           priceCents={d.priceCents}
+          childrenLeft={d.childrenLeft}
           canAdd={d.canAdd}
           canCancel={d.canCancel}
           maxFamily={d.maxFamily}

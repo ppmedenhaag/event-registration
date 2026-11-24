@@ -121,7 +121,7 @@ async function seed(ev: EventRow = event) {
     .run();
   // An audit row whose detail holds a name and an actor that is an email (deleteRegistration writes both).
   const d = await registerOnline(db, ev, input({ registrantName: "Dihapus Admin", email: "dihapus@example.com", membership: "Tidak" }), opts);
-  if (d.kind === "closed" || d.kind === "duplicate_email" || d.kind === "rejected_quota") throw new Error("seed d");
+  if (d.kind === "closed" || d.kind === "duplicate_email" || d.kind === "rejected_quota" || d.kind === "children_full") throw new Error("seed d");
   await deleteRegistration(db, d.registrationId, "admin1@x.nl", new Date("2026-11-22T10:00:00.000Z"));
   await db
     .prepare("INSERT INTO dev_outbox (created_at, registration_id, kind, to_address, subject, html) VALUES (?, ?, 'confirmation', ?, 's', ?)")
@@ -811,7 +811,7 @@ describe("LIVE MODE: reminders only, nothing is ever deleted by the system", () 
 
   it("an admin deletion keeps no participant name in the audit log", async () => {
     const r = await registerOnline(db, event, input({ registrantName: "Nama Unik Dihapus", email: "unik.dihapus@example.com", membership: "Tidak" }), { ignoreWindow: true, now: new Date("2026-11-20T10:00:00.000Z") });
-    if (r.kind === "closed" || r.kind === "duplicate_email" || r.kind === "rejected_quota") throw new Error(r.kind);
+    if (r.kind === "closed" || r.kind === "duplicate_email" || r.kind === "rejected_quota" || r.kind === "children_full") throw new Error(r.kind);
     expect((await deleteRegistration(db, r.registrationId, "admin1@x.nl", rel(-100))).ok).toBe(true);
     const audit = await db.prepare("SELECT detail FROM audit_log WHERE action = 'registration.delete' AND target = ?").bind(r.registrationId).first<{ detail: string }>();
     expect(audit!.detail).toContain("people");

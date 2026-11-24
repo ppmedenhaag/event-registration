@@ -177,6 +177,14 @@ export const payingCount = (participants: { ageGroup: string }[]) => participant
 export const QUOTA_AGE_GROUPS: readonly string[] = ["remaja", "dewasa"];
 export const seatCount = (participants: { ageGroup: string }[]) => participants.filter((p) => QUOTA_AGE_GROUPS.includes(p.ageGroup)).length;
 
+/**
+ * Balita + anak never take a seat, but an event may limit their total (`events.quota_children`, decision 24 Nov 2026).
+ * Exactly the age groups that are not in QUOTA_AGE_GROUPS: CHILDREN_USED_SQL relies on it (a test guards this).
+ */
+export const CHILD_AGE_GROUPS: readonly string[] = ["balita", "anak"];
+export const isChildAgeGroup = (g: string) => CHILD_AGE_GROUPS.includes(g);
+export const childCount = (participants: { ageGroup: string }[]) => participants.filter((p) => isChildAgeGroup(p.ageGroup)).length;
+
 // --- CSV export: Indonesian headers and values (lowercase, as the committee reads them in Excel) ---
 
 const CSV_REGISTRATION_STATUS: Record<string, string> = {

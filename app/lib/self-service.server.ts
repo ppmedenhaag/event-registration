@@ -1,7 +1,8 @@
-import { payingCount, seatCount } from "./format";
-import { SEATS_USED_SQL, getParticipants, seatsUsed, type EventRow, type ParticipantRow, type RegistrationRow } from "./db.server";
+import { childCount, payingCount, seatCount } from "./format";
+import { CHILD_LIMIT_SQL, SEATS_USED_SQL, childLimitBinds, childrenRemaining, getEventById, getParticipants, seatsUsed, type EventRow, type ParticipantRow, type RegistrationRow } from "./db.server";
 import type { EmailKind } from "./email/send.server";
 import { newId, newTicketToken } from "./ids";
+import { childQuotaMessage } from "./rules";
 import type { SelfEditInput } from "./validation";
 
 /**
@@ -79,6 +80,7 @@ const WINDOW_SQL = `EXISTS (SELECT 1 FROM events e WHERE e.id = registrations.ev
 export type SelfEditResult =
   | { ok: true; changed: false }
   | { ok: true; changed: true; registrationId: string; email: EmailKind | null; people: number; amountCents: number }
+  | { ok: false; reason: "children_quota"; message: string; childrenLeft: number }
   | { ok: false; reason: "not_found" | "locked" | "stale" | "quota" | "add_disabled"; message: string };
 
 export const ADD_DISABLED =
@@ -102,7 +104,8 @@ function sameParticipant(p: ParticipantRow, q: SelfEditInput["participants"][num
  * on the registration still being editable and (when people are added) on the quota, so a concurrent admin payment
  * confirmation, expiry, second tab or last-seat race cannot slip in between. The email that reflects the new state
  * (validated members: confirmation with QR codes; members waiting for validation: the membership notice; pending payment:
- * payment instructions) is re-queued in the same batch (outbox rule). Quota counts seats (remaja + dewasa only).
+ * payment instructions) is re-queued in the same batch (outbox rule). Quota counts seats (remaja + dewasa only); an edit
+ * that raises the number of balita + anak (new person or changed age group) must also fit the event's child limit.
  */
 export async function updateOwnRegistration(
   db: D1Database,
@@ -134,6 +137,7 @@ export async function updateOwnRegistration(
   const people = input.participants.length;
   const amountCents = reg.is_member || reg.payment_status === "free" ? 0 : payingCount(input.participants) * event.price_non_member_cents;
   const seats = seatCount(input.participants);
+  const addedChildren = childCount(input.participants) - (reg.people - reg.seats); // the own children keep their place
 
   const participantsChanged =
     removed.length > 0 ||
@@ -169,7 +173,8 @@ export async function updateOwnRegistration(
            ${opts.ignoreWindow ? "" : `AND ${WINDOW_SQL}`}
            AND (? <= seats
              OR (${SEATS_USED_SQL}) - seats + ? <= (SELECT ${isMember ? "quota_member" : "quota_non_member"} FROM events WHERE id = ?))
-           AND (? = 0 OR (SELECT self_add_allowed FROM events WHERE id = ?) = 1)`,
+           AND (? = 0 OR (SELECT self_add_allowed FROM events WHERE id = ?) = 1)
+           AND ${CHILD_LIMIT_SQL}`,
       )
       .bind(
         input.registrantName,
@@ -193,6 +198,7 @@ export async function updateOwnRegistration(
         event.id,
         added,
         event.id,
+        ...childLimitBinds(event.id, nowIso, addedChildren),
       ),
   ];
 
@@ -286,9 +292,13 @@ export async function updateOwnRegistration(
   const freshState = selfEditState(fresh, event, now, opts);
   if (!freshState.editable) return { ok: false, reason: "locked", message: LOCKED[freshState.reason] };
   if (fresh.edit_rev !== reg.edit_rev) return { ok: false, reason: "stale", message: STALE };
-  if (added > 0) {
-    const ev = await db.prepare("SELECT self_add_allowed FROM events WHERE id = ?").bind(event.id).first<{ self_add_allowed: number }>();
-    if (!ev?.self_add_allowed) return { ok: false, reason: "add_disabled", message: ADD_DISABLED };
+  const freshEvent = (await getEventById(db, event.id)) ?? event;
+  if (added > 0 && !freshEvent.self_add_allowed) return { ok: false, reason: "add_disabled", message: ADD_DISABLED };
+  if (addedChildren > 0) {
+    const left = await childrenRemaining(db, freshEvent, nowIso);
+    if (left !== null && addedChildren > left) {
+      return { ok: false, reason: "children_quota", message: childQuotaMessage(left, addedChildren, true), childrenLeft: left };
+    }
   }
   if (seats > fresh.seats) {
     const used = await seatsUsed(db, event.id, isMember, nowIso);

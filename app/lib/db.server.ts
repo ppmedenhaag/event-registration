@@ -14,6 +14,8 @@ export interface EventRow {
   registration_closes_at: string | null;
   quota_member: number;
   quota_non_member: number;
+  /** Limit on balita + anak together (members and non-members). NULL = no limit. */
+  quota_children: number | null;
   price_non_member_cents: number;
   max_family: number;
   pay_window_min: number;
@@ -132,6 +134,35 @@ export async function seatsUsed(db: D1Database, eventId: number, isMember: boole
     .bind(eventId, isMember ? 1 : 0, nowIso)
     .first<{ used: number }>();
   return row?.used ?? 0;
+}
+
+/**
+ * Balita + anak currently registered for the event (members and non-members together), with the same statuses as
+ * SEATS_USED_SQL. Derived: `seats` counts remaja + dewasa only, so the rest of `people` is balita + anak.
+ * Expects binds: event_id, now.
+ */
+export const CHILDREN_USED_SQL = `
+  SELECT COALESCE(SUM(people - seats), 0) FROM registrations
+  WHERE event_id = ? AND source = 'online'
+    AND (status IN ('accepted', 'pending_membership') OR (status = 'pending_payment' AND pay_deadline > ?))`;
+
+export async function childrenUsed(db: D1Database, eventId: number, nowIso: string) {
+  const row = await db.prepare(`SELECT (${CHILDREN_USED_SQL}) AS used`).bind(eventId, nowIso).first<{ used: number }>();
+  return row?.used ?? 0;
+}
+
+/**
+ * Condition for a write that puts `added` more balita/anak in the event: true when nothing is added, when the event has
+ * no limit, or when they fit. Put it INSIDE the conditional INSERT/UPDATE. Binds: `childLimitBinds`.
+ */
+export const CHILD_LIMIT_SQL = `(? <= 0 OR (SELECT quota_children FROM events WHERE id = ?) IS NULL
+    OR (${CHILDREN_USED_SQL}) + ? <= (SELECT quota_children FROM events WHERE id = ?))`;
+export const childLimitBinds = (eventId: number, nowIso: string, added: number) => [added, eventId, eventId, nowIso, added, eventId];
+
+/** Balita/anak places left; null = the event has no limit. */
+export async function childrenRemaining(db: D1Database, event: Pick<EventRow, "id" | "quota_children">, nowIso: string) {
+  if (event.quota_children === null) return null;
+  return Math.max(0, event.quota_children - (await childrenUsed(db, event.id, nowIso)));
 }
 
 export async function audit(

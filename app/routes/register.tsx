@@ -15,7 +15,8 @@ import { getAppEnv } from "~/lib/env.server";
 import { getEventBySlug } from "~/lib/db.server";
 import { formatHijriDate } from "~/lib/format";
 import { deliverEmail } from "~/lib/email/send.server";
-import { nonMemberOpeningError, quotaSummary, registerOnline, registrationWindowError } from "~/lib/registration.server";
+import { nonMemberOpeningError, publicChildrenLeft, quotaSummary, registerOnline, registrationWindowError } from "~/lib/registration.server";
+import { childQuotaMessage } from "~/lib/rules";
 import { verifyTurnstile } from "~/lib/turnstile.server";
 import { formToRegistrationDraft, registrationSchema, toFieldErrors, type FieldErrors } from "~/lib/validation";
 
@@ -57,9 +58,11 @@ export async function loader({ params }: Route.LoaderArgs) {
       infaqUrl: event.infaq_url,
       priceCents: event.price_non_member_cents,
       payWindowHours: Math.round(event.pay_window_min / 60),
+      childLimited: event.quota_children !== null,
     },
     siteKey: appEnv.TURNSTILE_SITE_KEY ?? "",
     quotaFull: { member: memberFull, nonMember: nonMemberFull },
+    childrenLeft: publicChildrenLeft(event, quota.children.remaining),
     nonMemberOpen,
     serverNow: now.toISOString(),
     windowError: quotaClosed ?? (isDev(appEnv) ? null : windowError),
@@ -69,7 +72,7 @@ export async function loader({ params }: Route.LoaderArgs) {
 }
 
 type ActionData =
-  | { ok: false; errors: FieldErrors; message: string; manageLink?: boolean }
+  | { ok: false; errors: FieldErrors; message: string; manageLink?: boolean; childrenLeft?: number }
   | { ok: true; kind: "pending_membership"; people: number; email: string }
   | { ok: true; kind: "accepted"; people: number; email: string; member: boolean }
   | {
@@ -164,6 +167,16 @@ export async function action({ request, params }: Route.ActionArgs) {
         },
         { status: 409 },
       );
+    case "children_full":
+      return data<ActionData>(
+        {
+          ok: false,
+          errors: {},
+          message: childQuotaMessage(result.left, result.children),
+          childrenLeft: Math.min(result.left, event.max_family),
+        },
+        { status: 409 },
+      );
     case "duplicate_email":
       return data<ActionData>(
         {
@@ -181,7 +194,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function Register({ loaderData, actionData }: Route.ComponentProps) {
-  const { event, siteKey, windowError, devNotice, quotaFull, nonMemberOpen, serverNow } = loaderData;
+  const { event, siteKey, windowError, devNotice, quotaFull, childrenLeft, nonMemberOpen, serverNow } = loaderData;
   const result = actionData as ActionData | undefined;
   const navigation = useNavigation();
   const submitting = navigation.state === "submitting";
@@ -223,6 +236,7 @@ export default function Register({ loaderData, actionData }: Route.ComponentProp
           event={event}
           siteKey={siteKey}
           quotaFull={quotaFull}
+          childrenLeft={childrenLeft}
           nonMemberOpen={nonMemberOpen}
           serverNow={serverNow}
           failure={result && !result.ok ? result : undefined}

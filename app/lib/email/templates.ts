@@ -34,6 +34,8 @@ export interface EventInfo {
   max_family: number;
   price_non_member_cents: number;
   pay_window_min: number;
+  /** Limit on balita + anak; null = none (adds a line to the rules when set). */
+  quota_children?: number | null;
 }
 
 export interface BankInfo {
@@ -121,6 +123,7 @@ export function rulesSection(e: EventInfo) {
     maxFamily: e.max_family,
     priceCents: e.price_non_member_cents,
     payWindowHours: Math.round(e.pay_window_min / 60),
+    childLimited: e.quota_children != null,
   }).map((r) =>
     r.parts.map((p) => (typeof p === "string" ? escapeHtml(p) : `<strong>${escapeHtml(p.b)}</strong>`)).join(""),
   );

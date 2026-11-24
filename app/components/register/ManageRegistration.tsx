@@ -6,6 +6,7 @@ import {
   ClockIcon,
   EnvelopeIcon,
   ExclamationCircleIcon,
+  ExclamationTriangleIcon,
   HashtagIcon,
   LockClosedIcon,
   PencilSquareIcon,
@@ -21,9 +22,10 @@ import { Form, useNavigation, useSubmit } from "react-router";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 
 import { Callout, Eyebrow, Spinner, buttonClass } from "~/components/ui";
-import { AGE_GROUP_SHORT, GENDER_LABEL, formatDateTime, formatEuro, payingCount } from "~/lib/format";
+import { AGE_GROUP_SHORT, GENDER_LABEL, childCount, formatDateTime, formatEuro, payingCount } from "~/lib/format";
+import { CHILD_QUOTA_FULL } from "~/lib/rules";
 import type { FieldErrors } from "~/lib/validation";
-import { ChoiceField, TextInputField } from "./controls";
+import { ChoiceField, TextInputField, ageGroupOptions } from "./controls";
 import { EventDetailRow } from "./EventDetailRow";
 
 export interface MyRegistration {
@@ -51,7 +53,10 @@ export interface MyParticipant {
 
 export type MyEditState = { editable: true; until: string | null } | { editable: false; message: string; paid: boolean };
 
-export type SaveResult = { ok: true; message: string } | { ok: false; message: string; errors: FieldErrors };
+export type SaveResult =
+  | { ok: true; message: string }
+  /** `childrenLeft`: refused by the balita + anak limit, the places left now (the page data is not reloaded after a 4xx answer). */
+  | { ok: false; message: string; errors: FieldErrors; childrenLeft?: number };
 
 interface Draft {
   key: string;
@@ -74,6 +79,7 @@ export function ManageRegistration({
   state,
   priceCents,
   maxFamily,
+  childrenLeft: loadedChildrenLeft,
   canAdd,
   canCancel,
   contact,
@@ -85,6 +91,8 @@ export function ManageRegistration({
   state: MyEditState;
   priceCents: number;
   maxFamily: number;
+  /** Balita/anak places the event still has (besides the own ones); null = no limit. */
+  childrenLeft: number | null;
   canAdd: boolean;
   canCancel: boolean;
   contact: string;
@@ -93,6 +101,7 @@ export function ManageRegistration({
 }) {
   const status = statusLine(r);
   const pending = r.status === "pending_payment";
+  const childrenLeft = (result && !result.ok ? result.childrenLeft : undefined) ?? loadedChildrenLeft;
 
   return (
     <>
@@ -150,6 +159,7 @@ export function ManageRegistration({
             until={state.until}
             priceCents={priceCents}
             maxFamily={maxFamily}
+            childrenLeft={childrenLeft}
             canAdd={canAdd}
             contact={contact}
             errors={result && !result.ok ? result.errors : {}}
@@ -255,6 +265,7 @@ function EditForm({
   until,
   priceCents,
   maxFamily,
+  childrenLeft,
   canAdd,
   contact,
   errors: serverErrors,
@@ -264,6 +275,7 @@ function EditForm({
   until: string | null;
   priceCents: number;
   maxFamily: number;
+  childrenLeft: number | null;
   canAdd: boolean;
   contact: string;
   errors: FieldErrors;
@@ -276,6 +288,10 @@ function EditForm({
   );
   const pending = r.status === "pending_payment";
   const newAmount = payingCount(rows.map((p, i) => (i === 0 ? { ageGroup: "dewasa" } : p))) * priceCents;
+
+  // The registration's own balita/anak keep their places; only extra ones need a free place.
+  const childrenAllowed = childrenLeft === null ? null : childCount(initial) + childrenLeft;
+  const childrenInForm = childCount(rows);
 
   const errors: FieldErrors = { ...serverErrors };
   rows.forEach((p, i) => {
@@ -369,6 +385,12 @@ function EditForm({
             Tambah peserta
           </button>
         </div>
+        {childrenLeft === 0 ? (
+          <Callout tone="warning" role="status" icon={ExclamationTriangleIcon} className="mt-4">
+            <p className="font-semibold">{CHILD_QUOTA_FULL}</p>
+            {childCount(initial) > 0 ? <p>Balita dan anak yang sudah terdaftar tetap mendapat tempat.</p> : null}
+          </Callout>
+        ) : null}
         {errors.participants ? (
           <p className="mt-2 text-[13px] font-medium text-red-600">{errors.participants}</p>
         ) : null}
@@ -431,12 +453,7 @@ function EditForm({
                   value={p.ageGroup}
                   onChange={(v) => update(i, { ageGroup: v })}
                   error={errors[`participants.${i}.ageGroup`]}
-                  options={[
-                      { value: "balita", label: "Balita", hint: "di bawah 5 tahun" },
-                      { value: "anak", label: "Anak", hint: "5 – di bawah 12 tahun" },
-                      { value: "remaja", label: "Remaja", hint: "12 – di bawah 18 tahun" },
-                      { value: "dewasa", label: "Dewasa", hint: "18 tahun ke atas" },
-                    ]}
+                  options={ageGroupOptions(p.ageGroup, childrenInForm, childrenAllowed)}
                   className="sm:col-span-2"
                 />
                 )}

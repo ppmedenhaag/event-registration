@@ -167,12 +167,21 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
       <div className="grid gap-6 lg:grid-cols-3">
         <Panel title="Kuota online" icon={ChartBarIcon}>
           <div className="space-y-5">
-            {(
-              [
-                ["Anggota", stats.quota.member],
-                ["Non-anggota", stats.quota.nonMember],
-              ] as const
-            ).map(([label, q]) => {
+            {[
+              { label: "Anggota", ...stats.quota.member },
+              { label: "Non-anggota", ...stats.quota.nonMember },
+              // Only when the event limits balita + anak (they never take a seat).
+              ...(stats.quota.children.quota !== null
+                ? [
+                    {
+                      label: "Balita + anak (batas terpisah)",
+                      quota: stats.quota.children.quota,
+                      used: stats.quota.children.used,
+                      remaining: stats.quota.children.remaining ?? 0,
+                    },
+                  ]
+                : []),
+            ].map(({ label, ...q }) => {
               const pct = q.quota ? Math.min(100, (q.used / q.quota) * 100) : 0;
               return (
                 <div key={label}>

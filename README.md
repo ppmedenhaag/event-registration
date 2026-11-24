@@ -9,6 +9,7 @@ Replaces the Google Apps Script version in `../original-apps-scripts/`. Requirem
 | Module | State |
 | --- | --- |
 | Public registration `/e/:slug` (quota, payment code, Turnstile, privacy consent, email-as-key) | Done, tested |
+| Optional limit on balita + anak per event (/admin/settings, migration 0024) | Done, tested |
 | QR ticket codes + in-Worker QR PNG generation + emails (log/Resend) | Done, tested |
 | Admin: dashboard, registrations list/search/filter, detail, approve payment, verify membership, resend email, CSV export | Done |
 | Deadline job (expiry, reminder, email retries) via Cron | Done, tested |

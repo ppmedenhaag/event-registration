@@ -3,6 +3,7 @@ import {
   ClipboardDocumentCheckIcon,
   EnvelopeIcon,
   ExclamationCircleIcon,
+  ExclamationTriangleIcon,
   IdentificationIcon,
   LockClosedIcon,
   PhoneIcon,
@@ -13,9 +14,10 @@ import {
 import { Form, Link } from "react-router";
 
 import { Callout, buttonClass } from "~/components/ui";
-import { formatDateTime, formatEuro } from "~/lib/format";
-import { validateRegistrationDraft, type FieldErrors } from "~/lib/validation";
-import { CheckField, ChoiceField, CountCombobox, TextInputField } from "./controls";
+import { childCount, formatDateTime, formatEuro } from "~/lib/format";
+import { CHILD_QUOTA_FULL } from "~/lib/rules";
+import { childLimitErrors, validateRegistrationDraft, type FieldErrors } from "~/lib/validation";
+import { CheckField, ChoiceField, CountCombobox, TextInputField, ageGroupOptions } from "./controls";
 import type { PublicEvent } from "./HeaderSection";
 import { ReviewDialog, type ReviewSummary } from "./ReviewDialog";
 
@@ -35,12 +37,15 @@ export interface FormFailure {
   message: string;
   /** Duplicate email: offer the "Pendaftaran Saya" page. */
   manageLink?: boolean;
+  /** Refused by the balita + anak limit: the places left now (the loader data is not reloaded after a 4xx answer). */
+  childrenLeft?: number;
 }
 
 export function RegistrationForm({
   event,
   siteKey,
   quotaFull,
+  childrenLeft: loadedChildrenLeft,
   nonMemberOpen: initiallyNonMemberOpen,
   serverNow,
   failure,
@@ -49,6 +54,8 @@ export function RegistrationForm({
   event: PublicEvent;
   siteKey: string;
   quotaFull: { member: boolean; nonMember: boolean };
+  /** Balita/anak places left for one registration; null = the event has no limit. */
+  childrenLeft: number | null;
   nonMemberOpen: boolean;
   serverNow: string;
   failure?: FormFailure;
@@ -98,13 +105,13 @@ export function RegistrationForm({
   const [review, setReview] = useState<ReviewSummary | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
 
-  // A server-side failure (Turnstile, quota, duplicate email, validation) closes the review and shows the error.
+  // A fresh key per filled-in form: a double submit returns the same registration. A server-side failure (Turnstile, quota,
+  // duplicate email, validation) closes the review, shows the error and starts a NEW key: the refused attempt is over, and
+  // replaying its key would return the recorded quota refusal again even when the corrected registration fits.
   useEffect(() => {
     if (failure) setReviewOpen(false);
+    setIdempotencyKey(crypto.randomUUID());
   }, [failure]);
-
-  // A fresh key per filled-in form: a double submit returns the same registration.
-  useEffect(() => setIdempotencyKey(crypto.randomUUID()), []);
 
   useEffect(() => {
     setParticipants((prev) => {
@@ -120,15 +127,20 @@ export function RegistrationForm({
     }
   }, [registrantName, firstNameTouched]);
 
+  const childrenLeft = failure?.childrenLeft ?? loadedChildrenLeft;
+  const childrenInForm = childCount(participants);
+
   // Front-end validation (same rules as the server, Indonesian messages). Shown per field after blur / first submit try;
   // a server error (duplicate email, ...) stays until the visitor edits that field.
   const clientErrors = useMemo(
-    () =>
-      validateRegistrationDraft(
+    () => ({
+      ...childLimitErrors(participants, childrenLeft),
+      ...validateRegistrationDraft(
         { registrantName, membership, email, whatsapp, participants, consent, mediaConsent, marketingOptIn, idempotencyKey: undefined },
         event.maxFamily,
       ),
-    [registrantName, membership, email, whatsapp, participants, consent, mediaConsent, marketingOptIn, event.maxFamily],
+    }),
+    [registrantName, membership, email, whatsapp, participants, consent, mediaConsent, marketingOptIn, event.maxFamily, childrenLeft],
   );
   const errors: FieldErrors = {};
   for (const [key, msg] of Object.entries(failure?.errors ?? {})) if (!touched.has(`edited:${key}`)) errors[key] = msg;
@@ -175,6 +187,14 @@ export function RegistrationForm({
     >
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <input type="hidden" name="participantCount" value={count} />
+
+      {childrenLeft === 0 ? (
+        <div className="border-t border-slate-200/80 px-5 py-5 sm:px-8 lg:px-10">
+          <Callout tone="warning" role="status" icon={ExclamationTriangleIcon}>
+            <p className="font-semibold">{CHILD_QUOTA_FULL}</p>
+          </Callout>
+        </div>
+      ) : null}
 
       <div className="divide-y divide-slate-200/80 border-t border-slate-200/80">
         <FormSection icon={IdentificationIcon} title="Data pendaftar" description="Orang yang mengisi formulir dan menerima email konfirmasi.">
@@ -340,12 +360,7 @@ export function RegistrationForm({
                       update(i, { ageGroup: v });
                     }}
                     error={errors[`participants.${i}.ageGroup`]}
-                    options={[
-                      { value: "balita", label: "Balita", hint: "di bawah 5 tahun" },
-                      { value: "anak", label: "Anak", hint: "5 – di bawah 12 tahun" },
-                      { value: "remaja", label: "Remaja", hint: "12 – di bawah 18 tahun" },
-                      { value: "dewasa", label: "Dewasa", hint: "18 tahun ke atas" },
-                    ]}
+                    options={ageGroupOptions(p.ageGroup, childrenInForm, childrenLeft)}
                     className="sm:col-span-2"
                   />
                   )}

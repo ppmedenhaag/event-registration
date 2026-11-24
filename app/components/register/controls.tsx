@@ -15,6 +15,7 @@ import {
 import { CheckIcon, ChevronUpDownIcon, ExclamationCircleIcon, UsersIcon } from "@heroicons/react/24/outline";
 
 import type { IconComponent } from "~/components/ui";
+import { isChildAgeGroup } from "~/lib/format";
 
 /** Text input look shared by the public form (icon padding is added by the caller). */
 export function inputClass(invalid?: boolean, withIcon = true) {
@@ -103,6 +104,21 @@ export interface ChoiceOption {
   label: string;
   hint?: string;
   disabled?: boolean;
+}
+
+/**
+ * Age group tiles for one participant. When the event limits balita + anak (`childrenAllowed` = places for this
+ * registration, null = no limit) and all places are used, the two child tiles are disabled, except for someone who already
+ * is a balita/anak (they keep the place and may switch between the two).
+ */
+export function ageGroupOptions(value: string, childrenInForm: number, childrenAllowed: number | null): ChoiceOption[] {
+  const full = childrenAllowed !== null && !isChildAgeGroup(value) && childrenInForm >= childrenAllowed;
+  return [
+    { value: "balita", label: "Balita", hint: full ? "Kuota penuh" : "di bawah 5 tahun", disabled: full },
+    { value: "anak", label: "Anak", hint: full ? "Kuota penuh" : "5 – di bawah 12 tahun", disabled: full },
+    { value: "remaja", label: "Remaja", hint: "12 – di bawah 18 tahun" },
+    { value: "dewasa", label: "Dewasa", hint: "18 tahun ke atas" },
+  ];
 }
 
 /**
