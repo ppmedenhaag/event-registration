@@ -104,6 +104,30 @@ describe("registrant access code", () => {
     expect(await identifyRegistrant(db, adminReq, event.id, T0)).toBeNull();
   });
 
+  it("a member still waiting for validation gets a code and a session too (they may edit)", async () => {
+    const { id, email } = await register({ people: 2 }, false);
+    expect((await getRegistration(db, id))!.status).toBe("pending_membership");
+    expect((await requestRegistrantCode(db, cfg, event, email, meta, T0)).status).toBe("sent");
+    const mail = await db
+      .prepare("SELECT subject FROM dev_outbox WHERE to_address = ? AND kind = 'registrant_code' ORDER BY id DESC LIMIT 1")
+      .bind(email)
+      .first<{ subject: string }>();
+    expect((await verifyRegistrantCode(db, event.id, email, mail!.subject.split(" ")[0], T0)).ok).toBe(true);
+    expect(await createRegistrantSession(db, event.id, email, meta, T0)).not.toBeNull();
+    const edit = await currentInput(id);
+    edit.participants[1].name = "Nama Diubah";
+    expect((await updateOwnRegistration(db, event, email, "", edit, { now: T0 })).ok).toBe(true);
+  });
+
+  it("rejected, quota-refused and expired registrations get no code and no session", async () => {
+    for (const status of ["rejected_membership", "rejected_quota", "expired"]) {
+      const { id, email } = await register({ people: 1 }, false);
+      await db.prepare("UPDATE registrations SET status = ? WHERE id = ?").bind(status, id).run();
+      expect((await requestRegistrantCode(db, cfg, event, email, meta, T0)).status, status).toBe("skipped");
+      expect(await createRegistrantSession(db, event.id, email, meta, T0), status).toBeNull();
+    }
+  });
+
   it("no session for an email without an active registration", async () => {
     expect(await createRegistrantSession(db, event.id, "nobody@example.com", meta, T0)).toBeNull();
   });

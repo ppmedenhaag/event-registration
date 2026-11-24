@@ -1,6 +1,10 @@
-import { payingCount, seatCount } from "./format";
+import { childCount, payingCount, seatCount } from "./format";
 import {
+  CHILD_LIMIT_SQL,
   SEATS_USED_SQL,
+  childLimitBinds,
+  childrenRemaining,
+  childrenUsed,
   getEventById,
   seatsUsed,
   type EventRow,
@@ -24,6 +28,8 @@ export type RegisterResult =
       payDeadline: string;
     }
   | { kind: "rejected_quota"; registrationId: string; remaining: number; people: number; seats: number }
+  /** The seats fit, but not the balita + anak (event limit). Nothing is recorded, so the visitor can adjust and resubmit. */
+  | { kind: "children_full"; left: number; children: number }
   | { kind: "duplicate_email" }
   | { kind: "closed"; reason: string };
 
@@ -115,6 +121,7 @@ export async function registerOnline(
   const isMember = input.membership === "Ya";
   const people = input.participants.length;
   const seats = seatCount(input.participants); // only remaja + dewasa take a quota seat
+  const children = childCount(input.participants); // balita + anak: optional event limit, checked in the same INSERT
   const registrationId = newId();
   // Price 0 (free event): a non-member is accepted at once, with ticket codes, and there is no payment step at all.
   // Members still wait for validation. The QR email is only queued here; the cron sweeper renders and sends it.
@@ -145,7 +152,8 @@ export async function registerOnline(
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?,
            ${!needsPayment ? "NULL" : "(SELECT payment_prefix || printf('%06d', payment_counter) FROM events WHERE id = ?)"},
            ?, ?, ?, ?, ?, ?, ?, ?
-         WHERE (${SEATS_USED_SQL}) + ? <= (SELECT ${quotaColumn} FROM events WHERE id = ?)`,
+         WHERE (${SEATS_USED_SQL}) + ? <= (SELECT ${quotaColumn} FROM events WHERE id = ?)
+           AND ${CHILD_LIMIT_SQL}`,
       )
       .bind(
         registrationId,
@@ -173,6 +181,7 @@ export async function registerOnline(
         nowIso,
         seats,
         event.id,
+        ...childLimitBinds(event.id, nowIso, children),
       ),
   );
 
@@ -240,10 +249,18 @@ export async function registerOnline(
     };
   }
 
-  // Quota full: record the rejection for the committee (FR-QUO-7). No email is sent.
   const fresh = (await getEventById(db, event.id)) ?? event;
   const used = await seatsUsed(db, event.id, isMember, nowIso);
   const remaining = Math.max(0, (isMember ? fresh.quota_member : fresh.quota_non_member) - used);
+
+  // The seats fit, so it was the balita + anak limit. Deliberately not recorded (the family usually resubmits at once, and
+  // it would store children's names for nothing).
+  if (children > 0 && seats <= remaining) {
+    const left = await childrenRemaining(db, fresh, nowIso);
+    if (left !== null) return { kind: "children_full", left, children };
+  }
+
+  // Quota full: record the rejection for the committee (FR-QUO-7). No email is sent.
 
   const rejected: D1PreparedStatement[] = [
     db
@@ -286,11 +303,18 @@ export async function registerOnline(
 
 export async function quotaSummary(db: D1Database, event: EventRow, now = new Date()) {
   const nowIso = now.toISOString();
-  const [member, nonMember] = await Promise.all([
+  const [member, nonMember, children] = await Promise.all([
     seatsUsed(db, event.id, true, nowIso),
     seatsUsed(db, event.id, false, nowIso),
+    childrenUsed(db, event.id, nowIso),
   ]);
   return {
+    /** Balita + anak, members and non-members together. quota/remaining null = no limit. */
+    children: {
+      quota: event.quota_children,
+      used: children,
+      remaining: event.quota_children === null ? null : Math.max(0, event.quota_children - children),
+    },
     member: { quota: event.quota_member, used: member, remaining: Math.max(0, event.quota_member - member) },
     nonMember: {
       quota: event.quota_non_member,
@@ -299,3 +323,10 @@ export async function quotaSummary(db: D1Database, event: EventRow, now = new Da
     },
   };
 }
+
+/**
+ * Balita/anak places left as shown to the public pages (null = no limit). Capped at the family maximum: the form needs no
+ * more, and the real number stays internal (like the seat quota).
+ */
+export const publicChildrenLeft = (event: EventRow, remaining: number | null) =>
+  remaining === null ? null : Math.min(remaining, event.max_family);

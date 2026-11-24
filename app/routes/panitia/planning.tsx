@@ -79,6 +79,13 @@ export default function Planning({ loaderData }: Route.ComponentProps) {
             {kidsPending > 0 ? ` (${kidsConfirmed} pasti, ${kidsPending} menunggu)` : ""}
             {" · "}
             {c.familiesWithChildren} keluarga membawa anak.
+            {stats.quota.children.quota !== null ? (
+              <>
+                {" "}
+                Batas pendaftaran balita + anak: <strong className="text-slate-900">{stats.quota.children.quota}</strong> (sisa{" "}
+                {stats.quota.children.remaining}).
+              </>
+            ) : null}
           </p>
           <p className="mt-2 text-xs text-slate-500">
             Balita dan anak tidak memakai kuota kursi. Gunakan angka &quot;pasti + menunggu&quot; sebagai batas atas perencanaan.

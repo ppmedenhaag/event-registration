@@ -1,4 +1,4 @@
-import { SEATS_USED_SQL, auditStatement, getEventById, seatsUsed } from "./db.server";
+import { CHILDREN_USED_SQL, SEATS_USED_SQL, auditStatement, childrenUsed, getEventById, seatsUsed } from "./db.server";
 import { MAX_QUOTA, localInputToUtcIso } from "./format";
 
 export type EventResult = { ok: true; message: string } | { ok: false; message: string };
@@ -325,6 +325,41 @@ export async function updateQuotas(
     nowIso,
   ).run();
   return { ok: true, message: "Kuota disimpan." };
+}
+
+/**
+ * Admin: limit the number of balita + anak of the event (members and non-members together). null = no limit. It can never
+ * go below the number already registered; the check is inside the UPDATE so a concurrent registration can't slip under it.
+ */
+export async function updateChildLimit(
+  db: D1Database,
+  actor: string,
+  eventId: number,
+  limitInput: string | null,
+  now = new Date(),
+): Promise<EventResult> {
+  const event = await getEventById(db, eventId);
+  if (!event) return { ok: false, message: "Acara tidak ditemukan." };
+  const raw = limitInput?.trim() ?? null;
+  const limit = raw === null ? null : /^\d{1,4}$/.test(raw) ? Number(raw) : -1;
+  if (limit !== null && (limit < 0 || limit > MAX_QUOTA)) {
+    return { ok: false, message: `Batas balita + anak harus berupa bilangan bulat 0–${MAX_QUOTA}.` };
+  }
+  if (limit === event.quota_children) return { ok: true, message: "Batas balita + anak tidak berubah." };
+  const nowIso = now.toISOString();
+  const res = await db
+    .prepare(`UPDATE events SET quota_children = ? WHERE id = ? AND (? IS NULL OR ? >= (${CHILDREN_USED_SQL}))`)
+    .bind(limit, eventId, limit, limit, eventId, nowIso)
+    .run();
+  if (!res.meta.changes) {
+    const used = await childrenUsed(db, eventId, nowIso);
+    return { ok: false, message: `Batas tidak boleh lebih kecil dari jumlah balita + anak yang sudah terdaftar (${used}).` };
+  }
+  await auditStatement(db, actor, "event.child_limit", event.slug, { from: event.quota_children, to: limit }, nowIso).run();
+  return {
+    ok: true,
+    message: limit === null ? "Batas balita + anak dihapus (tanpa batas)." : "Batas balita + anak disimpan.",
+  };
 }
 
 /**

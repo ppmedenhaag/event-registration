@@ -15,7 +15,7 @@ import {
   updateCheckinGate,
 } from "./scanners.server";
 import { setRetentionHold } from "./retention.server";
-import { updateEventDetails, updateEventLocation, updateInfaqUrl, updateEventTimes, updateEventPrice, updateSelfAdd, updateQuotas, updateRegistrationWindow } from "./events.server";
+import { updateEventDetails, updateEventLocation, updateInfaqUrl, updateEventTimes, updateEventPrice, updateChildLimit, updateSelfAdd, updateQuotas, updateRegistrationWindow } from "./events.server";
 import { emailConfig, type AppEnv } from "./config.server";
 import { audit, getEventBySlug } from "./db.server";
 import { deliverEmail, type EmailKind } from "./email/send.server";
@@ -189,6 +189,13 @@ export async function handleAdminIntent(env: AppEnv, actor: string, form: FormDa
       const event = await getEventBySlug(env.DB, env.DEFAULT_EVENT_SLUG ?? "");
       if (!event) return { ok: false, message: "Acara tidak ditemukan." };
       return updateQuotas(env.DB, actor, event.id, String(form.get("quotaMember") ?? ""), String(form.get("quotaNonMember") ?? ""));
+    }
+    case "save-child-limit": {
+      const event = await getEventBySlug(env.DB, env.DEFAULT_EVENT_SLUG ?? "");
+      if (!event) return { ok: false, message: "Acara tidak ditemukan." };
+      // Switched off = no limit. Switched on with an empty field is refused, never read as "no limit".
+      const limit = form.get("enabled") === "1" ? String(form.get("childLimit") ?? "") : null;
+      return updateChildLimit(env.DB, actor, event.id, limit);
     }
     case "run-job": {
       const report = await runDeadlineJob(env.DB, cfg);

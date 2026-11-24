@@ -5,6 +5,7 @@ import {
   CheckCircleIcon,
   ClockIcon,
   EnvelopeIcon,
+  FaceSmileIcon,
   MapPinIcon,
   IdentificationIcon,
   LockClosedIcon,
@@ -39,6 +40,8 @@ export interface PublicEvent {
   maxFamily: number;
   priceCents: number;
   payWindowHours: number;
+  /** The event limits balita + anak: one extra line in the rules. */
+  childLimited: boolean;
 }
 
 /** Title row (title + logo), greeting, event metadata grid and the registration rules. */
@@ -185,6 +188,7 @@ export function HeaderSection({ event }: { event: PublicEvent }) {
 const RULE_ICONS: Record<RuleKey, typeof UsersIcon> = {
   group: UsersIcon,
   quota: UserGroupIcon,
+  children: FaceSmileIcon,
   closed: NoSymbolIcon,
   fee: BanknotesIcon,
   membership: IdentificationIcon,

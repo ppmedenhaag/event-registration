@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AGE_GROUPS } from "./format";
+import { AGE_GROUPS, isChildAgeGroup } from "./format";
 
 export const REGISTRANT_MUST_BE_ADULT = "Pendaftar (peserta 1) harus berusia dewasa (18 tahun ke atas).";
 
@@ -95,6 +95,25 @@ export function validateRegistrationDraft(
     errors.whatsapp = draft.whatsapp.trim()
       ? "Nomor WhatsApp tidak valid. Gunakan 8–15 angka, contoh: +31 6 1234 5678."
       : "Nomor WhatsApp wajib diisi.";
+  return errors;
+}
+
+/**
+ * Front-end check of the event's balita + anak limit: marks the age group of every balita/anak that does not fit
+ * (`allowed` = places for this registration, null = no limit). The conditional SQL on the server stays authoritative.
+ */
+export function childLimitErrors(participants: { ageGroup: string }[], allowed: number | null): FieldErrors {
+  if (allowed === null) return {};
+  const errors: FieldErrors = {};
+  let children = 0;
+  participants.forEach((p, i) => {
+    if (!isChildAgeGroup(p.ageGroup)) return;
+    children++;
+    if (children > allowed) {
+      errors[`participants.${i}.ageGroup`] =
+        allowed <= 0 ? "Kuota balita + anak sudah penuh." : `Kuota balita + anak hanya cukup untuk ${allowed} orang dalam pendaftaran ini.`;
+    }
+  });
   return errors;
 }
 

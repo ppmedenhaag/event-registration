@@ -1,4 +1,15 @@
-import { SEATS_USED_SQL, auditStatement, getEventById, getParticipants, getRegistration, seatsUsed } from "./db.server";
+import {
+  CHILD_LIMIT_SQL,
+  SEATS_USED_SQL,
+  auditStatement,
+  childLimitBinds,
+  childrenRemaining,
+  getEventById,
+  getParticipants,
+  getRegistration,
+  seatsUsed,
+  type RegistrationRow,
+} from "./db.server";
 import { newTicketToken } from "./ids";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; message: string };
@@ -62,13 +73,27 @@ export async function confirmPayment(
 }
 
 /**
+ * A rejected registration released its balita/anak places. Reviving it must fit the event's child limit again, otherwise
+ * the limit would end up below the number registered (decision 24 Nov 2026). Returns the refusal text, or null when it fits.
+ */
+async function childLimitRefusal(db: D1Database, reg: RegistrationRow, nowIso: string): Promise<string | null> {
+  const children = reg.people - reg.seats;
+  if (children <= 0) return null;
+  const event = await getEventById(db, reg.event_id);
+  const left = event ? await childrenRemaining(db, event, nowIso) : null;
+  if (left === null || children <= left) return null;
+  return `Batas balita + anak tidak cukup: tersisa ${left}, dibutuhkan ${children}. Naikkan batas balita + anak terlebih dahulu di Pengaturan.`;
+}
+
+/**
  * Admin validates a member: the registration becomes accepted, the participants get their ticket codes and the
  * confirmation (QR) email is queued, all in ONE batch. Two starting points:
  *  - 'pending_membership' (normal flow): the member registered and waits for validation. The seats are already held,
  *    so the quota is untouched; conditional on `edit_rev` so a self-service edit made since the admin loaded the
  *    participants cannot leave a participant without a ticket.
  *  - 'rejected_membership' (admin changed their mind): participants were 'rejected', the seat was released and the
- *    email may have been taken meanwhile. Not re-checked against quota: it is an explicit admin decision.
+ *    email may have been taken meanwhile. Not re-checked against the seat quota (explicit admin decision), but its
+ *    balita/anak must fit the event's child limit (the limit may never be below the number registered).
  * Creating the tickets here is cheap SQL; generating the QR images and sending is the outbox's job (deliverEmail, or
  * the cron sweeper), so validating many members in a row never touches the Worker CPU limit.
  */
@@ -93,6 +118,11 @@ async function activateMember(
       .first();
     if (clash) return { ok: false, message: "Email ini sudah dipakai pendaftaran aktif lain; tidak dapat diaktifkan kembali." };
   }
+  const revivedChildren = from === "rejected_membership" ? reg.people - reg.seats : 0;
+  if (revivedChildren > 0) {
+    const refusal = await childLimitRefusal(db, reg, nowIso);
+    if (refusal) return { ok: false, message: refusal };
+  }
   const participants = await getParticipants(db, registrationId);
   const fromParticipant = from === "pending_membership" ? "pending_membership" : "rejected";
   if (participants.length !== reg.people || participants.some((p) => p.status !== fromParticipant)) {
@@ -105,9 +135,10 @@ async function activateMember(
         .prepare(
           `UPDATE registrations SET status = 'accepted', payment_status = 'free', membership_verified_at = ?,
              membership_verified_by = ?, updated_at = ?
-           WHERE id = ? AND is_member = 1 AND status = ? AND edit_rev IS ?`,
+           WHERE id = ? AND is_member = 1 AND status = ? AND edit_rev IS ?
+             AND ${CHILD_LIMIT_SQL}`,
         )
-        .bind(nowIso, actor, nowIso, registrationId, from, reg.edit_rev),
+        .bind(nowIso, actor, nowIso, registrationId, from, reg.edit_rev, ...childLimitBinds(reg.event_id, nowIso, revivedChildren)),
       ...participants.map((p) =>
         db
           .prepare(`UPDATE participants SET status = 'accepted', qr_token = ? WHERE id = ? AND status = ? AND ${active}`)
@@ -186,7 +217,7 @@ export async function setMembershipVerified(
  * Two starting points, like activateMember: 'pending_membership' (normal flow) and 'rejected_membership' (the admin
  * rejected the claim earlier and now accepts the person as a non-member instead). A rejected registration released its
  * seat and its email, so besides the quota the email must not be taken by another active registration (the unique index
- * is the backstop for a race). The caller sends the queued email (admin Worker) or the cron sweeps it.
+ * is the backstop for a race) and its balita/anak must fit the event's child limit again. The caller sends the queued email (admin Worker) or the cron sweeps it.
  */
 export async function convertMemberToNonMember(
   db: D1Database,
@@ -221,6 +252,11 @@ export async function convertMemberToNonMember(
       .first();
     if (clash) return { ok: false, message: "Email ini sudah dipakai pendaftaran aktif lain; tidak dapat diaktifkan kembali." };
   }
+  const revivedChildren = from === "rejected_membership" ? reg.people - reg.seats : 0;
+  if (revivedChildren > 0) {
+    const refusal = await childLimitRefusal(db, reg, nowIso);
+    if (refusal) return { ok: false, message: refusal };
+  }
   const participants = await getParticipants(db, registrationId);
   if (participants.length !== reg.people || participants.some((p) => p.status !== fromParticipant)) {
     return { ok: false, message: "Data peserta tidak sesuai. Muat ulang halaman dan periksa data terlebih dahulu." };
@@ -237,9 +273,21 @@ export async function convertMemberToNonMember(
              converted_from_member_at = ?, converted_by = ?, updated_at = ?
            WHERE id = ? AND is_member = 1 AND status = ? AND edit_rev IS ?
              AND (SELECT price_non_member_cents FROM events WHERE id = registrations.event_id) = 0
-             AND (${SEATS_USED_SQL}) + registrations.seats <= (SELECT quota_non_member FROM events WHERE id = registrations.event_id)`,
+             AND (${SEATS_USED_SQL}) + registrations.seats <= (SELECT quota_non_member FROM events WHERE id = registrations.event_id)
+             AND ${CHILD_LIMIT_SQL}`,
         )
-        .bind(nowIso, actor, nowIso, registrationId, from, reg.edit_rev, reg.event_id, 0, nowIso),
+        .bind(
+          nowIso,
+          actor,
+          nowIso,
+          registrationId,
+          from,
+          reg.edit_rev,
+          reg.event_id,
+          0,
+          nowIso,
+          ...childLimitBinds(reg.event_id, nowIso, revivedChildren),
+        ),
       ...participants.map((p) =>
         db
           .prepare(`UPDATE participants SET status = 'accepted', qr_token = ? WHERE id = ? AND status = ? AND ${converted}`)
@@ -264,7 +312,7 @@ export async function convertMemberToNonMember(
     return { ok: false, message: "Gagal mengubah pendaftaran (email sudah dipakai pendaftaran lain?)." };
   }
   if ((res[0].meta.changes ?? 0) !== 1) {
-    return { ok: false, message: "Status pendaftaran atau kuota non-anggota berubah. Muat ulang halaman dan coba lagi." };
+    return { ok: false, message: "Status pendaftaran, kuota non-anggota, atau batas balita + anak berubah. Muat ulang halaman dan coba lagi." };
   }
   return {
     ok: true,

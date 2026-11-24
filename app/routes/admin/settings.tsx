@@ -9,6 +9,7 @@ import {
   DocumentArrowDownIcon,
   TrashIcon,
   ExclamationTriangleIcon,
+  FaceSmileIcon,
   HeartIcon,
   ClockIcon,
   InformationCircleIcon,
@@ -255,6 +256,12 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         <QuotaForm quota={quota} />
       </Panel>
 
+      <div id="batas-anak" className="mt-6 scroll-mt-24">
+        <Panel title="Batas balita + anak" icon={FaceSmileIcon}>
+          <ChildLimitForm limit={quota.children.quota} used={quota.children.used} />
+        </Panel>
+      </div>
+
       <Panel title="Tambah peserta lewat Pendaftaran Saya" icon={UserPlusIcon} className="mt-6">
         <SelfAddToggle allowed={selfAdd} />
       </Panel>
@@ -495,12 +502,119 @@ function QuotaForm({ quota }: { quota: { member: QuotaGroup; nonMember: QuotaGro
   );
 }
 
-function QuotaSlider({ name, label, group }: { name: string; label: string; group: QuotaGroup }) {
+/** Optional limit on balita + anak for the whole event. Own form, so saving the seat quotas never depends on it. */
+function ChildLimitForm({ limit, used }: { limit: number | null; used: number }) {
+  const fetcher = useFetcher<{ ok: boolean; message: string }>();
+  const busy = fetcher.state !== "idle";
+  const [on, setOn] = useState(limit !== null);
+  const [resetKey, setResetKey] = useState(0); // remounting the slider restores the saved value
+  // Re-sync after a save/reload.
+  useEffect(() => setOn(limit !== null), [limit]);
+  return (
+    <>
+      <Callout tone={limit !== null && used >= limit ? "warning" : "info"} icon={limit !== null && used >= limit ? LockClosedIcon : InformationCircleIcon} className="mb-6">
+        <p className="font-semibold">
+          {limit === null
+            ? `Saat ini tanpa batas. Terdaftar: ${used} balita + anak.`
+            : used >= limit
+              ? `Batas tercapai: ${used} dari ${limit} balita + anak terdaftar. Formulir publik hanya menerima remaja dan dewasa.`
+              : `Terdaftar ${used} dari ${limit} balita + anak, sisa ${limit - used}.`}
+        </p>
+      </Callout>
+      <fetcher.Form method="post">
+        <input type="hidden" name="intent" value="save-child-limit" />
+        <input type="hidden" name="enabled" value={on ? "1" : "0"} />
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-slate-900">Batasi jumlah balita + anak</p>
+            <p className="mt-1 text-sm text-slate-600">
+              Satu batas untuk seluruh acara: balita dan anak dijumlahkan, anggota dan non-anggota bersama. Tidak mengubah kuota kursi
+              remaja dan dewasa.
+            </p>
+          </div>
+          <Switch
+            checked={on}
+            disabled={busy}
+            onChange={setOn}
+            aria-label="Batasi jumlah balita + anak"
+            className="group relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-slate-300 bg-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-60 data-checked:border-brand data-checked:bg-brand"
+          >
+            <span className="pointer-events-none inline-block size-5 translate-x-0.5 translate-y-px rounded-full bg-white shadow transition-transform group-data-checked:translate-x-5" />
+          </Switch>
+        </div>
+        {on ? (
+          <div className="mt-6 sm:max-w-md">
+            <QuotaSlider
+              key={resetKey}
+              name="childLimit"
+              label="Maksimal balita + anak (seluruh acara)"
+              group={{ quota: limit ?? used, used, remaining: Math.max(0, (limit ?? used) - used) }}
+              sliderMax={200}
+              usedLabel="terdaftar"
+              note={(n) =>
+                n === used ? <p className="mt-1 text-xs font-medium text-amber-700">Dengan angka ini balita/anak langsung penuh.</p> : null
+              }
+            />
+          </div>
+        ) : limit !== null ? (
+          <p className="mt-4 text-sm font-medium text-amber-700">Batas akan dihapus setelah disimpan.</p>
+        ) : null}
+        <div className="mt-6">
+          <button type="submit" disabled={busy} className={buttonClass("primary", "md", "w-full sm:w-auto")}>
+            {busy ? <Spinner /> : <CheckCircleIcon className="size-4" aria-hidden="true" />}
+            {busy ? "Menyimpan…" : "Simpan batas"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setOn(limit !== null);
+              setResetKey((k) => k + 1);
+            }}
+            className={buttonClass("secondary", "md", "mt-2 w-full sm:mt-0 sm:ml-2 sm:w-auto")}
+          >
+            <ArrowUturnLeftIcon className="size-4" aria-hidden="true" />
+            Reset
+          </button>
+        </div>
+      </fetcher.Form>
+      <Notice result={fetcher.data} className="mt-4" />
+      <ul className="mt-6 space-y-2 border-t border-slate-100 pt-5 text-xs text-slate-500">
+        <Hint icon={UsersIcon}>
+          Batas tidak bisa lebih kecil dari balita + anak yang sudah terdaftar (pendaftaran online diterima, menunggu validasi anggota, dan
+          menunggu bayar yang belum lewat batas). Bila ada yang batal, ditolak, atau kedaluwarsa, tempatnya terbuka lagi.
+        </Hint>
+        <Hint icon={LockClosedIcon}>
+          Bila penuh, formulir publik dan "Pendaftaran Saya" tidak menerima tambahan balita/anak. Pendaftaran yang ditolak hanya dapat
+          diaktifkan kembali bila balita/anaknya masih muat; naikkan batas lebih dulu.
+        </Hint>
+        <Hint icon={InformationCircleIcon}>Setiap perubahan dicatat di audit log dan berlaku seketika di formulir publik.</Hint>
+      </ul>
+    </>
+  );
+}
+
+function QuotaSlider({
+  name,
+  label,
+  group,
+  sliderMax = 500,
+  usedLabel = "terpakai",
+  note,
+}: {
+  name: string;
+  label: string;
+  group: QuotaGroup;
+  sliderMax?: number;
+  usedLabel?: string;
+  /** Extra line for the number currently entered. */
+  note?: (value: number) => React.ReactNode;
+}) {
   const [value, setValue] = useState(String(group.quota));
   // Re-sync after a save/reload.
   useEffect(() => setValue(String(group.quota)), [group.quota]);
   const min = group.used;
-  const max = Math.max(500, group.quota);
+  const max = Math.max(sliderMax, group.quota);
   const n = Number(value);
   const clamp = (v: number) => Math.min(MAX_QUOTA, Math.max(min, v));
   const sliderValue = Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
@@ -527,12 +641,15 @@ function QuotaSlider({ name, label, group }: { name: string; label: string; grou
         className="mt-3 h-2 w-full cursor-pointer accent-brand"
       />
       <div className="mt-1 flex justify-between text-xs text-slate-500 tabular-nums">
-        <span>min {min} (terpakai)</span>
+        <span>
+          min {min} ({usedLabel})
+        </span>
         <span>{max}</span>
       </div>
       <p className="mt-1 text-xs text-slate-500">
-        Terpakai {group.used} · sisa {group.remaining}
+        <span className="capitalize">{usedLabel}</span> {group.used} · sisa {group.remaining}
       </p>
+      {invalid ? null : note?.(n)}
       {invalid ? <p className="mt-1 text-xs text-red-600">Minimal {min}, maksimal {MAX_QUOTA}.</p> : null}
     </div>
   );
