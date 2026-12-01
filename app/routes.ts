@@ -42,6 +42,7 @@ export default [
       index("routes/admin/dashboard.tsx"),
       route("registrations", "routes/admin/registrations.tsx"),
       route("registrations/:id", "routes/admin/registration-detail.tsx"),
+      route("tamu", "routes/admin/guests.tsx"),
       route("admins", "routes/admin/admins.tsx"),
       route("checkin", "routes/admin/checkin.tsx"),
       route("scanners", "routes/admin/scanners.tsx"),

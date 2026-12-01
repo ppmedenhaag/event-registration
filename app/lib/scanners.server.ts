@@ -1,6 +1,6 @@
 import { normalizeEmail, parseEmailList } from "./admins.server";
 import { auditStatement, type EventRow } from "./db.server";
-import { checkinStats, type ScannerRole } from "./checkin.server";
+import { ENTRY_PASS_SQL, checkinStats, type ScannerRole } from "./checkin.server";
 import { seatsUsed } from "./db.server";
 import type { TeamDemandInput } from "./scanner-capacity";
 import { normalizeWhatsapp } from "./validation";
@@ -343,7 +343,7 @@ export async function teamDemand(db: D1Database, event: EventRow, now = new Date
     db
       .prepare(
         `SELECT COUNT(DISTINCT r.id) AS regs, COUNT(p.id) AS people FROM registrations r JOIN participants p ON p.registration_id = r.id
-         WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND p.qr_token IS NOT NULL`,
+         WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND ${ENTRY_PASS_SQL}`,
       )
       .bind(event.id)
       .first<{ regs: number; people: number }>(),

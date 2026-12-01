@@ -1,4 +1,4 @@
-import { checkinStats, scannerActor, scannerLabel, type ScannerIdentity } from "./checkin.server";
+import { ENTRY_PASS_SQL, checkinStats, scannerActor, scannerLabel, type ScannerIdentity } from "./checkin.server";
 import type { EventRow } from "./db.server";
 import { CAPACITY_ASSUMPTIONS } from "./scanner-capacity";
 import {
@@ -208,7 +208,7 @@ export async function teamOverview(db: D1Database, event: EventRow, now = new Da
     db
       .prepare(
         `SELECT COUNT(DISTINCT r.id) AS regs, COUNT(p.id) AS people FROM participants p JOIN registrations r ON r.id = p.registration_id
-         WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND p.qr_token IS NOT NULL AND p.checked_in_at IS NULL`,
+         WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND ${ENTRY_PASS_SQL} AND p.checked_in_at IS NULL`,
       )
       .bind(event.id)
       .first<{ regs: number; people: number }>(),

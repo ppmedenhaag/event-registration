@@ -47,6 +47,12 @@ export type DenyReason = (typeof DENY_REASONS)[number];
 
 const PAID_OK = "('free', 'paid', 'manual')";
 
+/**
+ * Who can be let in (needs aliases p = participants, r = registrations): a person with a ticket code, or an invited guest
+ * (tamu undangan: manual registration, no QR, found by name in the scanner app; see guests.server.ts).
+ */
+export const ENTRY_PASS_SQL = "(p.qr_token IS NOT NULL OR r.source = 'manual')";
+
 // ---------------------------------------------------------------- gate
 
 export function gateWindow(event: Pick<EventRow, "starts_at" | "ends_at" | "checkin_opens_at" | "checkin_closes_at">) {
@@ -121,6 +127,8 @@ export interface LookupResult {
   soft?: boolean;
   practice?: boolean;
   gate: GateState;
+  /** Set for an invited guest picked from the guest list (no QR). Names are then shown in full (user ruling 1 Dec 2026). */
+  guest?: { org: string };
   person?: { id: string; name: string; ageGroup: AgeGroup };
   group?: GroupMember[];
   inside?: number;
@@ -414,10 +422,11 @@ export async function admitParticipants(
       db
         .prepare(
           `UPDATE participants SET checked_in_at = ?, checked_in_by = ?
-           WHERE id = ? AND checked_in_at IS NULL AND status = 'accepted' AND qr_token IS NOT NULL
+           WHERE id = ? AND checked_in_at IS NULL AND status = 'accepted'
              AND participants.id IS NOT ?
              AND EXISTS (SELECT 1 FROM registrations r JOIN events e ON e.id = r.event_id
                          WHERE r.id = participants.registration_id AND r.event_id = ? AND r.status = 'accepted'
+                           AND (participants.qr_token IS NOT NULL OR r.source = 'manual')
                            AND r.payment_status IN ${PAID_OK} AND e.checkin_enabled = 1
                            AND (? = 1 OR (? >= ? AND ? <= ?))
                            AND (r.email IS NULL OR lower(r.email) <> ?))`,
@@ -664,33 +673,156 @@ export interface CheckinStats {
   expected: number;
   inside: number;
   byAge: Record<AgeGroup, { expected: number; inside: number }>;
+  /** Invited guests (tamu undangan), already included in expected/inside/byAge. */
+  guests: { expected: number; inside: number };
 }
 
-/** People with a valid ticket (accepted, QR issued) and how many are inside. */
+/** People who may come in (ticket issued, or invited guest) and how many are inside. */
 export async function checkinStats(db: D1Database, eventId: number): Promise<CheckinStats> {
   const { results } = await db
     .prepare(
-      `SELECT p.age_group AS age, COUNT(*) AS expected, SUM(CASE WHEN p.checked_in_at IS NOT NULL THEN 1 ELSE 0 END) AS inside
+      `SELECT p.age_group AS age, CASE WHEN r.source = 'manual' THEN 1 ELSE 0 END AS guest, COUNT(*) AS expected,
+              SUM(CASE WHEN p.checked_in_at IS NOT NULL THEN 1 ELSE 0 END) AS inside
        FROM participants p JOIN registrations r ON r.id = p.registration_id
-       WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND p.qr_token IS NOT NULL
-       GROUP BY p.age_group`,
+       WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND ${ENTRY_PASS_SQL}
+       GROUP BY p.age_group, guest`,
     )
     .bind(eventId)
-    .all<{ age: AgeGroup; expected: number; inside: number | null }>();
+    .all<{ age: AgeGroup; guest: number; expected: number; inside: number | null }>();
   const byAge = {
     balita: { expected: 0, inside: 0 },
     anak: { expected: 0, inside: 0 },
     remaja: { expected: 0, inside: 0 },
     dewasa: { expected: 0, inside: 0 },
   } as CheckinStats["byAge"];
+  const guests = { expected: 0, inside: 0 };
   let expected = 0;
   let inside = 0;
   for (const r of results) {
-    byAge[r.age] = { expected: r.expected, inside: r.inside ?? 0 };
+    const n = r.inside ?? 0;
+    byAge[r.age].expected += r.expected;
+    byAge[r.age].inside += n;
     expected += r.expected;
-    inside += r.inside ?? 0;
+    inside += n;
+    if (r.guest) {
+      guests.expected += r.expected;
+      guests.inside += n;
+    }
   }
-  return { expected, inside, byAge };
+  return { expected, inside, byAge, guests };
+}
+
+// ---------------------------------------------------------------- invited guests (no QR, found by name)
+
+export interface ScannerGuestGroup {
+  org: string;
+  members: { id: string; name: string; ageGroup: AgeGroup; insideAt: string | null }[];
+}
+
+/**
+ * The guest list for the scanner app: organisation + FULL names (user ruling 1 Dec 2026: invited guests must be
+ * identified precisely), age group and check-in time. Only invited guests, never registrants: no email, phone or ids
+ * other than the participant id the admit step needs.
+ */
+export async function listGuestsForScanner(db: D1Database, eventId: number): Promise<ScannerGuestGroup[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.id AS reg, r.registrant_name AS org, p.id, p.full_name, p.age_group, p.checked_in_at
+       FROM registrations r JOIN participants p ON p.registration_id = r.id
+       WHERE r.event_id = ? AND r.source = 'manual' AND r.status = 'accepted' AND p.status = 'accepted'
+       ORDER BY r.registrant_name COLLATE NOCASE, r.created_at, p.position`,
+    )
+    .bind(eventId)
+    .all<{ reg: string; org: string; id: string; full_name: string; age_group: AgeGroup; checked_in_at: string | null }>();
+  const groups = new Map<string, ScannerGuestGroup>();
+  for (const r of results) {
+    let g = groups.get(r.reg);
+    if (!g) {
+      g = { org: r.org, members: [] };
+      groups.set(r.reg, g);
+    }
+    g.members.push({ id: r.id, name: r.full_name, ageGroup: r.age_group, insideAt: r.checked_in_at });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Verdict for an invited guest tapped in the guest list: the same rules as a scanned ticket (event, own registration,
+ * check-in switched on, accepted, already inside, gate), with the whole organisation as the group so several guests can
+ * be let in with one tap. Read-only except for the duplicate log line (someone giving the name of a guest who is inside).
+ */
+export async function lookupGuest(
+  db: D1Database,
+  event: EventRow,
+  scanner: ScannerIdentity,
+  participantId: string,
+  now = new Date(),
+): Promise<LookupResult> {
+  const gate = gateState(event, now);
+  const nowIso = now.toISOString();
+  const row = await db
+    .prepare(
+      `SELECT p.id, p.registration_id, p.full_name, p.age_group, p.status AS pstatus, p.checked_in_at, p.checked_in_by,
+              r.event_id, r.status AS rstatus, r.payment_status, r.email, r.registrant_name AS org
+       FROM participants p JOIN registrations r ON r.id = p.registration_id WHERE p.id = ? AND r.source = 'manual'`,
+    )
+    .bind(participantId)
+    .first<TicketRow & { org: string }>();
+  if (!row || row.event_id !== event.id) return { verdict: "red", reason: "unknown_code", overridable: false, gate };
+
+  const guest = { org: row.org };
+  const person = { id: row.id, name: row.full_name, ageGroup: row.age_group };
+  const red = (reason: ReasonCode): LookupResult => ({ verdict: "red", reason, overridable: false, gate, guest, person });
+  if (scanner.participantId === row.id) return red("own_ticket");
+  if (!event.checkin_enabled) return red("checkin_off");
+  if (row.pstatus !== "accepted" || row.rstatus !== "accepted") return red("not_accepted");
+
+  const { results } = await db
+    .prepare(
+      `SELECT id, full_name, age_group, checked_in_at FROM participants
+       WHERE registration_id = ? AND status = 'accepted' ORDER BY position`,
+    )
+    .bind(row.registration_id)
+    .all<{ id: string; full_name: string; age_group: AgeGroup; checked_in_at: string | null }>();
+  const group: GroupMember[] = results
+    .filter((m) => m.id !== scanner.participantId)
+    .map((m) => ({
+      id: m.id,
+      name: m.full_name,
+      ageGroup: m.age_group,
+      state: m.checked_in_at ? "inside" : "ready",
+      insideAt: m.checked_in_at ?? undefined,
+    }));
+  const counts = { inside: group.filter((m) => m.state === "inside").length, total: group.length };
+
+  if (row.checked_in_at) {
+    const first = await firstScan(db, row.id, row.checked_in_at, row.checked_in_by);
+    const soft = row.checked_in_by === scannerActor(scanner) && now.getTime() - Date.parse(row.checked_in_at) < SOFT_RESCAN_MS;
+    if (!soft) {
+      await logStatement(db, scanner, nowIso, {
+        action: "duplicate",
+        reason: "already_in",
+        eventId: event.id,
+        participantId: row.id,
+        registrationId: row.registration_id,
+        detail: { guest: true },
+      }).run();
+    }
+    return { verdict: "red", reason: "already_in", overridable: false, soft, gate, guest, person, group, first, ...counts };
+  }
+  if (gate === "before" || gate === "after") {
+    return {
+      verdict: "amber",
+      reason: gate === "before" ? "gate_before" : "gate_after",
+      overridable: scanner.role === "lead",
+      gate,
+      guest,
+      person,
+      group,
+      ...counts,
+    };
+  }
+  return { verdict: "green", reason: null, overridable: false, gate, guest, person, group, ...counts };
 }
 
 // ---------------------------------------------------------------- retention (anonymise after the event)

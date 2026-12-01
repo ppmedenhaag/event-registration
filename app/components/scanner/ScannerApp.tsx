@@ -8,6 +8,7 @@ import {
   ChartBarIcon,
   CheckCircleIcon,
   CheckIcon,
+  ChevronRightIcon,
   DevicePhoneMobileIcon,
   ExclamationTriangleIcon,
   LifebuoyIcon,
@@ -16,6 +17,7 @@ import {
   SignalSlashIcon,
   SpeakerWaveIcon,
   SpeakerXMarkIcon,
+  StarIcon,
   UserGroupIcon,
   WrenchScrewdriverIcon,
   XMarkIcon,
@@ -30,6 +32,7 @@ import type { EscalationContact } from "~/lib/scanners.server";
 import { api, isStandalone, newRequestId, readSound, SCANNER_APP_VERSION, writeSound } from "~/lib/scanner-client";
 import type { TextKey } from "~/lib/scanner-i18n";
 import { feedback, unlockAudio } from "./feedback";
+import { GuestList } from "./Guests";
 import { HelpSheet } from "./Help";
 import { HowTo, InstallGuide } from "./Info";
 import { LangSwitch, useT } from "./lang";
@@ -38,7 +41,7 @@ import { SelfTest } from "./SelfTest";
 import { MyStatsScreen, TeamScreen } from "./Stats";
 import { VerdictView, type DenyChoice } from "./VerdictView";
 
-type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team";
+type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team" | "guests";
 type View =
   | { kind: "scanning" }
   | { kind: "checking" }
@@ -58,6 +61,7 @@ interface LeadSummary {
 interface PulseResponse {
   inside: number;
   expected: number;
+  guests?: { inside: number; expected: number };
   mine: { people: number; registrations: number };
   lead: LeadSummary | null;
 }
@@ -81,6 +85,8 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ inside: number; expected: number } | null>(null);
+  const [guestStats, setGuestStats] = useState<{ inside: number; expected: number } | null>(null);
+  const [guestQuery, setGuestQuery] = useState("");
   const [mine, setMine] = useState<{ people: number; registrations: number } | null>(null);
   const [lead, setLead] = useState<LeadSummary | null>(null);
   const [undo, setUndo] = useState<{ ids: string[]; practice: boolean } | null>(null);
@@ -129,7 +135,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const pulseState: "scanning" | "idle" | "camera_problem" =
     started && (camera === "denied" || camera === "error" || camera === "unsupported")
       ? "camera_problem"
-      : screen === "scan" && started && camera === "running"
+      : (screen === "scan" && started && camera === "running") || screen === "guests"
         ? "scanning"
         : "idle";
   useEffect(() => {
@@ -140,6 +146,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
       if (res.ok) {
         setOnline(true);
         setStats({ inside: res.data.inside, expected: res.data.expected });
+        setGuestStats(res.data.guests ?? null);
         setMine(res.data.mine);
         setLead(res.data.lead);
       } else if (res.kind === "session") window.location.href = "/scan/login";
@@ -171,7 +178,10 @@ export function ScannerApp({ scanner, contacts }: Props) {
   async function lookup(code: string) {
     setError(null);
     setView({ kind: "checking" });
-    const res = await api<{ result: LookupResult }>("lookup", { code });
+    // "guest:<participantId>" = an invited guest picked from the guest list (no QR); same verdict screen.
+    const res = code.startsWith("guest:")
+      ? await api<{ result: LookupResult }>("guest", { participantId: code.slice(6) })
+      : await api<{ result: LookupResult }>("lookup", { code });
     if (!res.ok) {
       handleApiFailure(res.kind);
       setView({ kind: "scanning" });
@@ -223,6 +233,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
       setView({ kind: "done", name, count: admitted.length, ids: admitted.map((i) => i.id), practice: !!view.result.practice });
       setUndo({ ids: admitted.map((i) => i.id), practice: !!view.result.practice });
       justAdmitted.current = { code: view.code, until: Date.now() + 8000 };
+      if (view.result.guest) setGuestQuery("");
       setTimeout(() => setView((v) => (v.kind === "done" ? { kind: "scanning" } : v)), 1300);
       return;
     }
@@ -340,6 +351,33 @@ export function ScannerApp({ scanner, contacts }: Props) {
     );
   }
 
+  if (screen === "guests" && !practice) {
+    return (
+      <>
+        <GuestList query={guestQuery} onQuery={setGuestQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
+        {view.kind === "checking" ? (
+          <div className="fixed inset-0 z-40 flex items-center justify-center gap-2 bg-slate-950/60 text-sm font-medium text-white">
+            <Spinner className="size-5" />
+            {T("checking")}
+          </div>
+        ) : null}
+        {error ? (
+          <div className="fixed inset-x-0 top-0 z-30 px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <Callout tone="danger" icon={ExclamationTriangleIcon} role="alert" className="mx-auto max-w-md bg-white">
+              <p className="flex items-start justify-between gap-3">
+                <span>{error}</span>
+                <button type="button" onClick={() => setError(null)} aria-label={T("close")} className="-mt-1 -mr-1 flex size-8 shrink-0 items-center justify-center rounded-md text-red-700 hover:bg-red-100">
+                  <XMarkIcon className="size-4" aria-hidden="true" />
+                </button>
+              </p>
+            </Callout>
+          </div>
+        ) : null}
+        {toastEl("bottom")}
+      </>
+    );
+  }
+
   const scanning = view.kind === "scanning" && started;
 
   return (
@@ -420,6 +458,24 @@ export function ScannerApp({ scanner, contacts }: Props) {
             <p className="text-center text-sm text-slate-500">{T("scanHint")}</p>
           ) : null}
 
+          {guestStats && guestStats.expected > 0 && !practice ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setScreen("guests");
+              }}
+              className="flex min-h-14 w-full items-center gap-3 border border-brand-200 bg-white/90 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <StarIcon className="size-5 shrink-0 text-brand" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold text-slate-900">{T("guestsButton")}</span>
+                <span className="block text-xs text-slate-500 tabular-nums">{T("guestsCount", { inside: guestStats.inside, total: guestStats.expected })}</span>
+              </span>
+              <ChevronRightIcon className="size-5 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+          ) : null}
+
           {error ? (
             <Callout tone="danger" icon={ExclamationTriangleIcon} role="alert">
               <p className="flex items-start justify-between gap-3">
@@ -470,6 +526,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
         onClose={() => setMenuOpen(false)}
         label={label}
         isLead={isLead}
+        guests={!!guestStats && guestStats.expected > 0 && !practice}
         sound={sound}
         practice={practice}
         onSound={toggleSound}
@@ -498,6 +555,7 @@ function Menu({
   onClose,
   label,
   isLead,
+  guests,
   sound,
   practice,
   onSound,
@@ -509,6 +567,7 @@ function Menu({
   onClose: () => void;
   label: string;
   isLead: boolean;
+  guests: boolean;
   sound: boolean;
   practice: boolean;
   onSound: () => void;
@@ -518,6 +577,7 @@ function Menu({
 }) {
   const T = useT();
   const items: { key: TextKey; icon: typeof CheckIcon; onClick: () => void; hint?: string }[] = [
+    ...(guests ? [{ key: "guestsButton" as TextKey, icon: StarIcon, onClick: () => go("guests") }] : []),
     { key: "mMyStats", icon: ChartBarIcon, onClick: () => go("mystats") },
     ...(isLead ? [{ key: "mTeam" as TextKey, icon: UserGroupIcon, onClick: () => go("team") }] : []),
     { key: "mSelftest", icon: WrenchScrewdriverIcon, onClick: () => go("selftest") },

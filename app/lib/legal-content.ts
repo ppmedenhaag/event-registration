@@ -23,7 +23,7 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
-export const LEGAL_UPDATED = "17 November 2026";
+export const LEGAL_UPDATED = "1 December 2026";
 export const LEGAL_CONTACT = "event@ppmedenhaag.nl";
 
 export const LEGAL_UI: Record<LegalLang, { updated: string; privacy: string; terms: string; language: string; contact: string; home: string; draftNote: string }> = {
@@ -66,6 +66,7 @@ const PRIVACY_ID: LegalDoc = {
         "Alamat email dan nomor WhatsApp pendaftar.",
         "Pernyataan keanggotaan (anggota atau bukan) dan hasil validasinya oleh admin.",
         "Status pendaftaran, kode tiket (kode acak, tanpa data pribadi), waktu persetujuan privasi, dan waktu check-in. Jika acara berbayar: juga kode dan status pembayaran.",
+        "Tamu undangan: panitia mencatat nama, organisasi, dan kelompok usia tamu undangan tanpa formulir (tanpa email, nomor telepon, atau kode tiket), beserta waktu check-in. Petugas check-in melihat nama lengkap tamu undangan agar dapat menyambut mereka di pintu. Data ini mengikuti aturan penyimpanan yang sama dengan data peserta.",
       ],
     },
     {
@@ -186,6 +187,7 @@ const PRIVACY_EN: LegalDoc = {
         "The registrant's email address and WhatsApp number.",
         "The membership claim (member or not) and the admin's validation of it.",
         "Registration status, ticket codes (random codes with no personal data), the time of the privacy consent, and the check-in time. If the event has a fee: also the payment code and status.",
+        "Invited guests: the committee records the name, organisation and age group of invited guests without the form (no email, phone number or ticket code), together with the check-in time. Check-in staff see the full names of invited guests so they can welcome them at the door. This data follows the same retention rules as participant data.",
       ],
     },
     {
