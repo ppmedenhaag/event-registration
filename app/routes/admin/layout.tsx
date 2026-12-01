@@ -7,6 +7,7 @@ import {
   QrCodeIcon,
   ShieldCheckIcon,
   Squares2X2Icon,
+  StarIcon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
 
@@ -69,6 +70,7 @@ export function loader({ context }: Route.LoaderArgs) {
 const NAV: AdminNavItem[] = [
   { to: "/admin", label: "Ringkasan", icon: Squares2X2Icon, end: true },
   { to: "/admin/registrations", label: "Pendaftaran", icon: ClipboardDocumentListIcon, end: false },
+  { to: "/admin/tamu", label: "Tamu", icon: StarIcon, end: false },
   { to: "/admin/checkin", label: "Check-in", icon: QrCodeIcon, end: false },
   { to: "/admin/scanners", label: "Petugas", icon: UserGroupIcon, end: false },
   { to: "/admin/settings", label: "Pengaturan", icon: Cog6ToothIcon, end: false },

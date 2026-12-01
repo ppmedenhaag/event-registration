@@ -3,6 +3,8 @@ import {
   admitParticipants,
   checkinStats,
   gateState,
+  listGuestsForScanner,
+  lookupGuest,
   lookupTicket,
   parseDenyReason,
   recordDeny,
@@ -15,7 +17,8 @@ import { saveSelfTest } from "~/lib/scanners.server";
 import { json, requireScannerApi } from "~/lib/scanner-guard.server";
 
 /**
- * JSON API of the check-in app (resource route, no UI). GET: health, stats. POST: lookup, admit, deny, undo, escalate, selftest.
+ * JSON API of the check-in app (resource route, no UI). GET: health, stats, me, team, guests. POST: pulse, lookup, guest, admit,
+ * deny, undo, escalate, selftest.
  * Every call needs a live scanner session; POSTs must be same-origin. Responses are never cached.
  */
 export async function loader({ request, params }: Route.LoaderArgs) {
@@ -32,6 +35,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     return json({ expected: s.expected, inside: s.inside, gate: gateState(event, new Date()) });
   }
   if (params.op === "me") return json({ ok: true, stats: await scannerStats(env.DB, event.id, scanner.id) });
+  // Invited guests (no QR): organisation + full names for every scanner (user ruling 1 Dec 2026).
+  if (params.op === "guests") return json({ ok: true, groups: await listGuestsForScanner(env.DB, event.id) });
   if (params.op === "team") {
     // Team progress and phone status are for team leads only.
     if (scanner.role !== "lead") return json({ error: "forbidden" }, 403);
@@ -65,12 +70,18 @@ export async function action({ request, params }: Route.ActionArgs) {
       await touchScannerSession(env.DB, scanner, state);
       const [stats, mine] = await Promise.all([checkinStats(env.DB, event.id), myTotals(env.DB, event.id, scanner.id)]);
       const lead = scanner.role === "lead" ? leadSummary(await teamOverview(env.DB, event, new Date())) : null;
-      return json({ ok: true, expected: stats.expected, inside: stats.inside, gate: gateState(event, new Date()), mine, lead });
+      return json({ ok: true, expected: stats.expected, inside: stats.inside, guests: stats.guests, gate: gateState(event, new Date()), mine, lead });
     }
     case "lookup": {
       const result = await lookupTicket(env.DB, event, scanner, str(b.code, 80));
       if ("rateLimited" in result) return json({ error: "rate_limited" }, 429);
       return json({ ok: true, result });
+    }
+    case "guest": {
+      // An invited guest tapped in the guest list: same verdict screen as a scanned ticket.
+      const participantId = str(b.participantId, 64);
+      if (!participantId) return json({ error: "bad_request" }, 400);
+      return json({ ok: true, result: await lookupGuest(env.DB, event, scanner, participantId) });
     }
     case "admit": {
       const ids = Array.isArray(b.participantIds) ? b.participantIds.map((x) => str(x, 64)) : [];

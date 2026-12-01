@@ -6,6 +6,7 @@ import {
   ExclamationTriangleIcon,
   LifebuoyIcon,
   ShieldExclamationIcon,
+  StarIcon,
   UserGroupIcon,
   XCircleIcon,
   XMarkIcon,
@@ -87,6 +88,12 @@ export function VerdictView({
       </header>
 
       <div className="mx-auto w-full max-w-md flex-1 px-6 pt-6 pb-48">
+        {result.guest ? (
+          <p className="mb-4 inline-flex items-center gap-1.5 rounded-md bg-brand-50 px-2.5 py-1 text-sm font-semibold text-brand-dark ring-1 ring-brand-200 ring-inset">
+            <StarIcon className="size-4" aria-hidden="true" />
+            {T("guestLabel", { org: result.guest.org })}
+          </p>
+        ) : null}
         {result.person ? (
           <section>
             <p className="text-[11px] font-semibold tracking-[0.14em] text-slate-500 uppercase">{T("personAge")}</p>

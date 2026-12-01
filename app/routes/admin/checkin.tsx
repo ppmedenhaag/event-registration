@@ -122,7 +122,16 @@ export default function AdminCheckin({ loaderData }: Route.ComponentProps) {
       <div className="space-y-6">
         <StatGroup>
           <Stat label="Sudah masuk" value={d.stats.inside} sub={`${pct}% dari yang diharapkan`} icon={CheckCircleIcon} />
-          <Stat label="Diharapkan" value={d.stats.expected} sub="peserta dengan tiket sah" icon={UsersIcon} />
+          <Stat
+            label="Diharapkan"
+            value={d.stats.expected}
+            sub={
+              d.stats.guests.expected > 0
+                ? `termasuk ${d.stats.guests.expected} tamu undangan (${d.stats.guests.inside} sudah masuk)`
+                : "peserta dengan tiket sah"
+            }
+            icon={UsersIcon}
+          />
           <Stat label="Scan ganda / ditolak" value={(d.byAction.duplicate ?? 0) + (d.byAction.blocked ?? 0) + (d.byAction.invalid ?? 0)} sub="percobaan yang diblokir" icon={DocumentDuplicateIcon} />
           <Stat label="Eskalasi" value={d.byAction.escalate ?? 0} sub={`${d.byAction.deny ?? 0} penolakan · ${d.byAction.undo ?? 0} pembatalan`} icon={LifebuoyIcon} />
         </StatGroup>

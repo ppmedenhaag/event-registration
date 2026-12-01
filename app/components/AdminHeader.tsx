@@ -46,7 +46,7 @@ export function AdminHeader({
   const current = items.find((i) => isActive(i, pathname)) ?? items[0];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/80 backdrop-blur-md">
+    <header className="sticky top-0 z-40 print:hidden border-b border-slate-200/80 bg-white/80 backdrop-blur-md">
       {canLogout ? <Form id={LOGOUT_FORM} method="post" action="/admin/logout" className="hidden" /> : null}
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:gap-6">
         <Link
