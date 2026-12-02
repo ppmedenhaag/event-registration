@@ -37,7 +37,8 @@ import {
 } from "~/lib/campaigns.server";
 import { emailConfig } from "~/lib/config.server";
 import { getEventBySlug } from "~/lib/db.server";
-import { ENABLED_VARIANTS, VARIANT_LABEL, type ReminderVariant } from "~/lib/email/event-reminder";
+import { shortDeliveryDetail } from "~/lib/delivery-text";
+import { ENABLED_VARIANTS, MAP_TEXT, VARIANT_LABEL, type ReminderVariant } from "~/lib/email/event-reminder";
 import { getAppEnv } from "~/lib/env.server";
 import { formatDateTime, formatLongDate, formatTime } from "~/lib/format";
 
@@ -104,6 +105,9 @@ export async function action({ request, context }: Route.ActionArgs) {
       return { ok: false, message: "Aksi tidak dikenal." };
   }
 }
+
+/** Which images the email carries: the map only while its text block is switched on (event-reminder-content.ts). */
+const IMAGES_LABEL = MAP_TEXT ? "Poster, peta dan logo" : "Poster dan logo";
 
 const STATUS_LABEL: Record<string, { label: string; className: string }> = {
   draft: { label: "Draf: belum disetujui", className: "bg-slate-100 text-slate-700" },
@@ -235,10 +239,10 @@ function TestPanel({
             </li>
             <li>
               {mode.inlineImages
-                ? "Poster, peta dan logo ikut dilampirkan di dalam email (penguji tidak bisa membuka localhost)."
+                ? `${IMAGES_LABEL} ikut dilampirkan di dalam email (penguji tidak bisa membuka localhost).`
                 : mode.assets
-                  ? `Poster, peta dan logo dimuat dari ${mode.assets}.`
-                  : "Poster, peta dan logo tidak ditampilkan (alamat gambar belum diatur)."}
+                  ? `${IMAGES_LABEL} dimuat dari ${mode.assets}.`
+                  : `${IMAGES_LABEL} tidak ditampilkan (alamat gambar belum diatur).`}
             </li>
           </ul>
           <ActionButton
@@ -282,6 +286,7 @@ function TestPanel({
                   <td className="py-1.5 pr-3 uppercase">{t.variant}</td>
                   <td className="py-1.5 pr-3 font-mono text-xs">{t.version}</td>
                   <td
+                    title={t.delivery_detail ?? t.last_error ?? undefined}
                     className={`py-1.5 pr-3 ${
                       t.delivery_status === "bounced" || t.delivery_status === "complained" || t.status === "failed"
                         ? "text-red-600"
@@ -299,7 +304,7 @@ function TestPanel({
                               ? "tertunda"
                               : t.delivery_status === "complained"
                                 ? "ditandai spam"
-                                : `bounce (${t.delivery_detail})`
+                                : `bounce (${shortDeliveryDetail(t.delivery_detail)})`
                         }`
                       : ""}
                   </td>
@@ -578,9 +583,12 @@ function ProblemsPanel({ problems }: { problems: Route.ComponentProps["loaderDat
             <Link to={`/admin/registrations/${p.registration_id}`} className="font-medium text-brand hover:text-brand-dark">
               {p.registrant_name ?? "(dihapus)"}
             </Link>
-            <span className={`text-xs ${p.status === "failed" || p.status === "sent" ? "text-red-600" : "text-slate-500"}`}>
+            <span
+              title={p.status === "sent" ? (p.delivery_detail ?? undefined) : (p.last_error ?? undefined)}
+              className={`text-xs ${p.status === "failed" || p.status === "sent" ? "text-red-600" : "text-slate-500"}`}
+            >
               {p.status === "sent"
-                ? `${p.delivery_status === "complained" ? "ditandai spam" : "bounce"}: ${p.delivery_detail ?? ""} · hubungi pendaftar lewat WhatsApp / alamat lain`
+                ? `${p.delivery_status === "complained" ? "ditandai spam" : "bounce"}: ${shortDeliveryDetail(p.delivery_detail)} · hubungi pendaftar lewat WhatsApp / alamat lain`
                 : p.status === "failed"
                   ? `gagal (${p.attempts}x): ${p.last_error}`
                   : p.status === "pending"

@@ -75,7 +75,7 @@ export async function recordResendEvent(db: D1Database, event: ResendEvent, now 
   const b = event.data?.bounce;
   const detail =
     status === "bounced"
-      ? [b?.type, b?.subType, b?.message].filter(Boolean).join(" · ").slice(0, 300) || "bounce"
+      ? [b?.type, b?.subType, b?.message].filter(Boolean).join(" · ").slice(0, 1000) || "bounce"
       : status === "complained"
         ? "ditandai sebagai spam oleh penerima"
         : status === "delayed"

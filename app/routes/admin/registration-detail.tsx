@@ -27,6 +27,7 @@ import { handleAdminIntent } from "~/lib/admin-actions.server";
 import { adminEmailContext } from "~/lib/admin-context";
 import { auditFor, emailLogFor } from "~/lib/admin.server";
 import { campaignStatusFor } from "~/lib/campaigns.server";
+import { shortDeliveryDetail } from "~/lib/delivery-text";
 import { getEventById, getParticipants, getRegistration } from "~/lib/db.server";
 import { quotaSummary } from "~/lib/registration.server";
 import { getAppEnv } from "~/lib/env.server";
@@ -453,6 +454,7 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
               <div className="mt-5 border-t border-slate-100 pt-4 text-sm">
                 <div className="font-medium text-slate-900">Email pengingat akhir</div>
                 <div
+                  title={reminder.delivery_detail ?? reminder.last_error ?? undefined}
                   className={`text-xs ${
                     reminder.delivery_status === "bounced" || reminder.delivery_status === "complained" || reminder.status === "failed"
                       ? "text-red-600"
@@ -468,7 +470,7 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                         : reminder.delivery_status === "delayed"
                           ? " · tertunda"
                           : reminder.delivery_status === "bounced"
-                            ? ` · BOUNCE: ${reminder.delivery_detail ?? ""} (periksa alamat email, hubungi lewat WhatsApp)`
+                            ? ` · BOUNCE: ${shortDeliveryDetail(reminder.delivery_detail)} (periksa alamat email, hubungi lewat WhatsApp)`
                             : reminder.delivery_status === "complained"
                               ? " · ditandai spam oleh penerima"
                               : "")

@@ -18,6 +18,7 @@ import {
 } from "../app/lib/campaigns.server";
 import type { EventRow } from "../app/lib/db.server";
 import { MAP_TEXT, MEDIA_TEXT, REMINDER_VARIANTS, eventReminderEmail } from "../app/lib/email/event-reminder";
+import { shortDeliveryDetail } from "../app/lib/delivery-text";
 import { recordResendEvent, svixSignature, verifyWebhook } from "../app/lib/email/resend-webhook.server";
 import type { Attachment } from "../app/lib/email/send.server";
 import { deleteRegistration } from "../app/lib/payments.server";
@@ -122,7 +123,7 @@ describe("designs and versions", () => {
         contact: "event@ppmedenhaag.nl",
         images: { poster: "https://x/poster.jpg", map: "https://x/map.jpg", mapFull: "https://x/map.jpg" },
       });
-      expect(subject).toBe("Pengingat: Kajian bersama dr. Contoh Pembicara – Sabtu, 5 Desember 2026 (Informasi Penting & QR Code)");
+      expect(subject).toBe("Pengingat: Kajian bersama dr. Contoh Pembicara – Sabtu, 5 Desember 2026 (Informasi Penting & Kode QR)");
       expect(html).toContain("cid:qr1");
       expect(html).toContain("cid:qr3");
       expect(html).toContain("Gelang oranye"); // anak
@@ -308,6 +309,17 @@ describe("Resend webhook (bounces)", () => {
       "svix-timestamp": String(ts),
       "svix-signature": `v1,${await svixSignature(secret, "msg_test", String(ts), body)}`,
     });
+
+  it("shortens Resend's bounce text to type, subtype and the first sentence", () => {
+    const full =
+      "Permanent · General · The recipient's email provider sent a hard bounce message, but didn't specify the reason for the hard bounce. We recommend removing the recipient's email address from your mailing list. Sending messages to addresses that produce hard bounces can have a negative impact on your reputation.";
+    expect(shortDeliveryDetail(full)).toBe(
+      "Permanent · General · The recipient's email provider sent a hard bounce message, but didn't specify the reason for the hard bounce.",
+    );
+    expect(shortDeliveryDetail("mailbox does not exist")).toBe("mailbox does not exist");
+    expect(shortDeliveryDetail(null)).toBe("");
+    expect(shortDeliveryDetail("x ".repeat(200), 20).endsWith("…")).toBe(true);
+  });
 
   it("accepts only a correctly signed, fresh call", async () => {
     const body = JSON.stringify({ type: "email.bounced", data: { email_id: "x" } });
