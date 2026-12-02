@@ -12,6 +12,7 @@
 // - No names or addresses in the audit log; counts only.
 
 import { auditStatement, getEventById, type EventRow } from "./db.server";
+import { reminderState, type ReminderState } from "./delivery-text";
 import { calendarLinks, icsAttachment } from "./email/calendar";
 import {
   MAP_TEXT,
@@ -760,6 +761,44 @@ export async function campaignOverview(db: D1Database) {
       delivery_detail: string | null;
     }>();
   return { campaign, stats, problems, tests, remaining: await remainingCount(db) };
+}
+
+export interface DeliveryListRow {
+  registration_id: string;
+  registrant_name: string;
+  email: string;
+  is_member: number;
+  tickets: number;
+  tickets_sent: number;
+  status: string | null;
+  delivery_status: string | null;
+  delivery_detail: string | null;
+  attempts: number | null;
+  send_count: number | null;
+  sent_at: string | null;
+  last_error: string | null;
+  state: ReminderState;
+}
+
+/**
+ * "Daftar pengiriman": every registration that should get the reminder (online, accepted, email, >= 1 ticket) with
+ * the state of its email, sorted by name. Admin only (names and emails).
+ */
+export async function campaignDeliveryList(db: D1Database): Promise<DeliveryListRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.id AS registration_id, r.registrant_name, r.email, r.is_member,
+         (SELECT COUNT(*) FROM participants p WHERE p.registration_id = r.id AND p.status = 'accepted' AND p.qr_token IS NOT NULL) AS tickets,
+         (SELECT COUNT(*) FROM email_campaign_tickets t WHERE t.delivery_id = d.id) AS tickets_sent,
+         d.status, d.delivery_status, d.delivery_detail, d.attempts, d.send_count, d.sent_at, d.last_error
+       FROM registrations r JOIN email_campaigns c ON c.id = ?
+       LEFT JOIN email_campaign_deliveries d ON d.campaign_id = c.id AND d.registration_id = r.id
+       WHERE ${ELIGIBLE_SQL}
+       ORDER BY r.registrant_name COLLATE NOCASE, r.created_at`,
+    )
+    .bind(REMINDER_CAMPAIGN_ID)
+    .all<Omit<DeliveryListRow, "state">>();
+  return results.map((row) => ({ ...row, state: reminderState(row, CAMPAIGN_MAX_ATTEMPTS) }));
 }
 
 /** Status line for one registration (registration detail page). */
