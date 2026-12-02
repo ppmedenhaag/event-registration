@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   approveCampaign,
+  campaignDeliveryList,
   campaignOverview,
   campaignStatusFor,
   getCampaign,
@@ -361,6 +362,31 @@ describe("Resend webhook (bounces)", () => {
     expect((await resendForRegistration(db, cfg, ADMIN, reg.id)).ok).toBe(true);
     expect((await campaignStatusFor(db, reg.id))!.delivery_status).toBeNull();
     expect(await recordResendEvent(db, { type: "email.bounced", data: { email_id: id } })).toMatchObject({ matched: 0 });
+  });
+});
+
+describe("delivery list (Daftar pengiriman)", () => {
+  it("lists every eligible registration once with its state, and leaves invited guests out", async () => {
+    const sent = await addReg(true, ["dewasa", "anak"]);
+    const bounced = await addReg(true);
+    const waiting = await addReg(true);
+    const notQueued = await addReg(false);
+    await addReg(false, ["dewasa"], { source: "manual" }); // invited guest: never in the list
+    await approve();
+    // Send to two specific registrations, then queue the rest of the members (only `waiting` is left to queue).
+    expect((await resendForRegistration(db, cfg, ADMIN, sent.id)).ok).toBe(true);
+    expect((await resendForRegistration(db, cfg, ADMIN, bounced.id)).ok).toBe(true);
+    await setCampaignPaused(db, ADMIN, true); // queued but not sent
+    await queueWave(db, ADMIN, "member");
+    const id = (await db.prepare("SELECT provider_id FROM email_campaign_deliveries WHERE registration_id = ?").bind(bounced.id).first<{ provider_id: string }>())!
+      .provider_id;
+    await recordResendEvent(db, { type: "email.bounced", data: { email_id: id } });
+
+    const list = await campaignDeliveryList(db);
+    expect(list).toHaveLength(4);
+    const state = Object.fromEntries(list.map((r) => [r.registration_id, r.state]));
+    expect(state).toEqual({ [sent.id]: "terkirim", [bounced.id]: "bounce", [waiting.id]: "menunggu", [notQueued.id]: "belum" });
+    expect(list.find((r) => r.registration_id === sent.id)).toMatchObject({ tickets: 2, tickets_sent: 2, email: sent.email });
   });
 });
 

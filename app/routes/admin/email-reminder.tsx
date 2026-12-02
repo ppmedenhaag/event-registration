@@ -1,6 +1,8 @@
 import { Field, Label, Textarea } from "@headlessui/react";
 import {
+  ArrowDownTrayIcon,
   ArrowPathIcon,
+  MagnifyingGlassIcon,
   ArrowTopRightOnSquareIcon,
   BeakerIcon,
   CheckBadgeIcon,
@@ -20,12 +22,13 @@ import { Link, useFetcher, useRevalidator } from "react-router";
 
 import type { Route } from "./+types/email-reminder";
 import { ActionButton, Notice, PageHeader, Panel, Stat, StatGroup } from "~/components/admin";
-import { inputClass } from "~/components/forms";
+import { TextField, inputClass } from "~/components/forms";
 import { Callout, Spinner, buttonClass } from "~/components/ui";
 import { adminEmailContext } from "~/lib/admin-context";
 import {
   PILOT_SIZE,
   approveCampaign,
+  campaignDeliveryList,
   campaignOverview,
   queueWave,
   reminderVersions,
@@ -37,7 +40,7 @@ import {
 } from "~/lib/campaigns.server";
 import { emailConfig } from "~/lib/config.server";
 import { getEventBySlug } from "~/lib/db.server";
-import { shortDeliveryDetail } from "~/lib/delivery-text";
+import { REMINDER_STATE, shortDeliveryDetail, type ReminderState } from "~/lib/delivery-text";
 import { ENABLED_VARIANTS, MAP_TEXT, VARIANT_LABEL, type ReminderVariant } from "~/lib/email/event-reminder";
 import { getAppEnv } from "~/lib/env.server";
 import { formatDateTime, formatLongDate, formatTime } from "~/lib/format";
@@ -58,8 +61,10 @@ export async function loader() {
   const overview = await campaignOverview(env.DB);
   if (!overview) throw new Response("Kampanye belum ada: jalankan migrasi 0025.", { status: 500 });
   const versions = await reminderVersions(event, cfg.replyTo);
+  const deliveries = await campaignDeliveryList(env.DB);
   return {
     overview,
+    deliveries,
     versions,
     pilotSize: PILOT_SIZE,
     event: {
@@ -603,6 +608,133 @@ function ProblemsPanel({ problems }: { problems: Route.ComponentProps["loaderDat
   );
 }
 
+// ---------------------------------------------------------------------------------------------- delivery list
+
+const LIST_FILTERS: { key: string; label: string; states?: ReminderState[] }[] = [
+  { key: "all", label: "Semua" },
+  { key: "sampai", label: "Sampai", states: ["sampai"] },
+  { key: "terkirim", label: "Terkirim, belum ada laporan", states: ["terkirim", "tertunda"] },
+  { key: "masalah", label: "Bounce / spam / gagal", states: ["bounce", "spam", "gagal", "macet"] },
+  { key: "menunggu", label: "Menunggu dikirim", states: ["menunggu"] },
+  { key: "belum", label: "Belum dijadwalkan", states: ["belum"] },
+  { key: "dilewati", label: "Dilewati", states: ["dilewati"] },
+];
+
+const TONE_CLASS = { ok: "text-emerald-700", wait: "text-amber-700", bad: "text-red-600", none: "text-slate-500" } as const;
+
+/** Every registration that should get the reminder, with the state of its email; filter, search, CSV. */
+function DeliveryListPanel({ rows }: { rows: Route.ComponentProps["loaderData"]["deliveries"] }) {
+  const [filter, setFilter] = useState("all");
+  const [group, setGroup] = useState<"all" | "member" | "non_member">("all");
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const inGroup = rows.filter((r) => group === "all" || (group === "member") === (r.is_member === 1));
+  const count = (f: (typeof LIST_FILTERS)[number]) => (f.states ? inGroup.filter((r) => f.states!.includes(r.state)).length : inGroup.length);
+  const active = LIST_FILTERS.find((f) => f.key === filter) ?? LIST_FILTERS[0];
+  const shown = inGroup.filter(
+    (r) =>
+      (!active.states || active.states.includes(r.state)) &&
+      (!q || r.registrant_name.toLowerCase().includes(q) || r.email.toLowerCase().includes(q)),
+  );
+  return (
+    <Panel
+      title={`Daftar pengiriman (${rows.length})`}
+      icon={UserGroupIcon}
+      actions={
+        <a href="/admin/email-pengingat/export" className={buttonClass("secondary", "sm")} download>
+          <ArrowDownTrayIcon className="size-4" aria-hidden="true" />
+          Unduh CSV
+        </a>
+      }
+      flush
+    >
+      <div className="space-y-3 border-b border-slate-100 px-4 py-3 sm:px-5">
+        <div role="group" aria-label="Kelompok" className="flex flex-wrap gap-1">
+          {(
+            [
+              ["all", "Semua kelompok"],
+              ["member", "Anggota"],
+              ["non_member", "Non-anggota"],
+            ] as const
+          ).map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={group === key} onClick={() => setGroup(key)} className={buttonClass(group === key ? "primary" : "secondary", "sm")}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div role="group" aria-label="Status" className="flex flex-wrap gap-1">
+          {LIST_FILTERS.map((f) => (
+            <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)} className={buttonClass(filter === f.key ? "primary" : "secondary", "sm")}>
+              {f.label}
+              <span className="tabular-nums opacity-75">{count(f)}</span>
+            </button>
+          ))}
+        </div>
+        <TextField
+          label="Cari nama atau email"
+          hideLabel
+          type="search"
+          placeholder="Cari nama atau email"
+          icon={MagnifyingGlassIcon}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="max-w-sm"
+        />
+      </div>
+      {shown.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-slate-500 sm:px-5">Tidak ada pendaftaran untuk pilihan ini.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-160 text-left text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr className="border-b border-slate-100">
+                <th className="px-4 py-2 font-medium sm:px-5">Pendaftar</th>
+                <th className="py-2 pr-3 font-medium">Kelompok</th>
+                <th className="py-2 pr-3 font-medium">QR</th>
+                <th className="py-2 pr-3 font-medium">Status</th>
+                <th className="py-2 pr-4 font-medium sm:pr-5">Terkirim</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {shown.map((r) => {
+                const st = REMINDER_STATE[r.state];
+                const note =
+                  r.state === "bounce" || r.state === "spam"
+                    ? shortDeliveryDetail(r.delivery_detail)
+                    : r.state === "gagal" || r.state === "dilewati"
+                      ? r.last_error
+                      : r.status === "sent" && r.tickets_sent < r.tickets
+                        ? "QR peserta baru belum terkirim"
+                        : null;
+                return (
+                  <tr key={r.registration_id} className="align-top">
+                    <td className="px-4 py-2 sm:px-5">
+                      <Link to={`/admin/registrations/${r.registration_id}`} className="font-medium text-brand hover:text-brand-dark">
+                        {r.registrant_name}
+                      </Link>
+                      <div className="text-xs break-all text-slate-500">{r.email}</div>
+                    </td>
+                    <td className="py-2 pr-3 text-slate-700">{r.is_member ? "Anggota" : "Non-anggota"}</td>
+                    <td className="py-2 pr-3 tabular-nums text-slate-700">{r.status === "sent" ? `${r.tickets_sent}/${r.tickets}` : r.tickets}</td>
+                    <td className={`py-2 pr-3 ${TONE_CLASS[st.tone]}`} title={r.delivery_detail ?? r.last_error ?? undefined}>
+                      {st.label}
+                      {note ? <div className="text-xs">{note}</div> : null}
+                    </td>
+                    <td className="py-2 pr-4 tabular-nums text-slate-500 sm:pr-5">
+                      {r.sent_at ? formatDateTime(r.sent_at) : "–"}
+                      {(r.send_count ?? 0) > 1 ? <div className="text-xs">{r.send_count}x dikirim</div> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 export default function EmailReminder({ loaderData }: Route.ComponentProps) {
   const { overview, versions, mode, event } = loaderData;
   return (
@@ -622,6 +754,7 @@ export default function EmailReminder({ loaderData }: Route.ComponentProps) {
       <ApprovePanel campaign={overview.campaign} versions={versions} />
       <SendPanel data={loaderData} />
       <ProblemsPanel problems={overview.problems} />
+      <DeliveryListPanel rows={loaderData.deliveries} />
     </div>
   );
 }

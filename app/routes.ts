@@ -53,6 +53,7 @@ export default [
       route("export", "routes/admin/export.tsx"),
       route("email-pengingat", "routes/admin/email-reminder.tsx"),
       route("email-pengingat/preview", "routes/admin/email-reminder-preview.tsx"),
+      route("email-pengingat/export", "routes/admin/email-reminder-export.tsx"),
       route("outbox", "routes/admin/outbox.tsx"),
       route("outbox/:id/html", "routes/admin/outbox-html.tsx"),
     ]),
