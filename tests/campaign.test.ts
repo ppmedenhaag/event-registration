@@ -101,7 +101,7 @@ const outbox = async () =>
 async function drain() {
   for (let i = 0; i < 50; i++) {
     const r = await sendNext(db, cfg);
-    if (!r.ok || r.remaining === 0) return r;
+    if (r.stop || r.remaining === 0) return r;
   }
   throw new Error("queue did not drain");
 }
@@ -252,6 +252,19 @@ describe("sending", () => {
     expect(r.ok).toBe(false);
     expect(r.message).toContain("Setujui ulang");
     expect(await outbox()).toHaveLength(0);
+  });
+
+  it("speed-up loop: one failure does not stop it, it stops when nothing is sendable right now", async () => {
+    await addReg(true);
+    await addReg(true);
+    await approve();
+    await queueWave(db, ADMIN, "member");
+    const broken = { ...cfg, mode: "resend" as const, resendApiKey: undefined }; // every send fails
+    expect(await sendNext(db, broken)).toMatchObject({ ok: false, stop: false, remaining: 2 });
+    expect(await sendNext(db, cfg)).toMatchObject({ ok: true, stop: false, sent: true, remaining: 1 });
+    const r = await sendNext(db, cfg); // only the failed one is left, still within its 60 s lease
+    expect(r).toMatchObject({ ok: true, stop: true, sent: false, remaining: 1 });
+    expect(r.message).toContain("dicoba lagi otomatis");
   });
 
   it("shows a send that died 5 times as a problem and lets 'retry' send it again", async () => {

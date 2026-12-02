@@ -109,7 +109,7 @@ const STATUS_LABEL: Record<string, { label: string; className: string }> = {
   draft: { label: "Draf: belum disetujui", className: "bg-slate-100 text-slate-700" },
   approved: { label: "Disetujui, belum dikirim", className: "bg-brand-50 text-brand-dark" },
   sending: { label: "Mengirim", className: "bg-emerald-50 text-emerald-800" },
-  paused: { label: "Dijeda", className: "bg-amber-50 text-amber-800" },
+  paused: { label: "Dihentikan sementara", className: "bg-amber-50 text-amber-800" },
   done: { label: "Selesai", className: "bg-slate-100 text-slate-700" },
 };
 
@@ -383,25 +383,41 @@ function ApprovePanel({
 
 // ---------------------------------------------------------------------------------------------- sending
 
-type SendResult = { ok: boolean; message: string; remaining?: number; sent?: boolean };
+type SendResult = { ok: boolean; message: string; remaining?: number; sent?: boolean; stop?: boolean };
 
-/** Sends one family per request while running; stops on pause, error, empty queue or the Stop button. */
+/** Failures in a row after which the speed-up stops (Resend down, quota used up); single failures are skipped. */
+const MAX_FAIL_STREAK = 3;
+
+/**
+ * Sends one family per request while running. A single failed email does not stop it (it is retried later and shows
+ * under "Perlu diperiksa"); it stops when the server says so (paused, content changed, nothing sendable now), after
+ * MAX_FAIL_STREAK failures in a row, or on the Stop button.
+ */
 function SendLoop({ enabled, remaining }: { enabled: boolean; remaining: number }) {
   const fetcher = useFetcher<SendResult>();
   const revalidator = useRevalidator();
   const [running, setRunning] = useState(false);
   const [sent, setSent] = useState(0);
+  const [failed, setFailed] = useState(0);
   const [last, setLast] = useState<SendResult | null>(null);
   const handled = useRef<SendResult | undefined>(undefined);
+  const failStreak = useRef(0);
 
   useEffect(() => {
     if (!running || fetcher.state !== "idle") return;
     const d = fetcher.data;
     if (d && d !== handled.current) {
       handled.current = d;
-      setLast(d);
       if (d.sent) setSent((n) => n + 1);
-      if (!d.ok || d.remaining === 0) {
+      failStreak.current = d.ok ? 0 : failStreak.current + 1;
+      if (!d.ok) setFailed((n) => n + 1);
+      const tooManyFailures = failStreak.current >= MAX_FAIL_STREAK;
+      setLast(
+        tooManyFailures
+          ? { ok: false, message: `Dihentikan: ${MAX_FAIL_STREAK} email berturut-turut gagal (${d.message}). Periksa dasbor Resend, lalu coba lagi.` }
+          : d,
+      );
+      if (d.stop || d.remaining === 0 || tooManyFailures) {
         setRunning(false);
         revalidator.revalidate();
         return;
@@ -417,7 +433,7 @@ function SendLoop({ enabled, remaining }: { enabled: boolean; remaining: number 
         {running ? (
           <button type="button" onClick={() => setRunning(false)} className={buttonClass("danger", "md")}>
             <StopIcon className="size-4" aria-hidden="true" />
-            Berhenti
+            Berhenti mempercepat
           </button>
         ) : (
           <button
@@ -425,27 +441,31 @@ function SendLoop({ enabled, remaining }: { enabled: boolean; remaining: number 
             disabled={!enabled || remaining === 0}
             onClick={() => {
               handled.current = fetcher.data;
+              failStreak.current = 0;
               setSent(0);
+              setFailed(0);
+              setLast(null);
               setRunning(true);
             }}
             className={buttonClass("success", "md")}
           >
             <PlayIcon className="size-4" aria-hidden="true" />
-            Kirim antrean sekarang ({remaining})
+            Percepat pengiriman ({remaining})
           </button>
         )}
         {running ? (
           <span className="inline-flex items-center gap-2 text-sm text-slate-700">
-            <Spinner /> {sent} terkirim di sesi ini · sisa {last?.remaining ?? remaining}
+            <Spinner /> {sent} terkirim{failed ? `, ${failed} gagal` : ""} · sisa {last?.remaining ?? remaining}
           </span>
-        ) : sent ? (
-          <span className="text-sm text-slate-700">{sent} terkirim di sesi ini.</span>
+        ) : sent || failed ? (
+          <span className="text-sm text-slate-700">
+            {sent} terkirim{failed ? `, ${failed} gagal (dicoba lagi otomatis, lihat "Perlu diperiksa")` : ""}.
+          </span>
         ) : null}
       </div>
       {last ? <Notice result={last} /> : null}
       <p className="text-xs text-slate-500">
-        Halaman ini mengirim satu keluarga per permintaan selama tombol aktif (menutup tab = berhenti). Sisa antrean juga dikirim otomatis oleh tugas
-        5 menit selama status &ldquo;Mengirim&rdquo;.
+        Email tetap terkirim otomatis setiap 5 menit, halaman ini boleh ditutup. Tombol ini hanya mempercepat selama halaman terbuka.
       </p>
     </div>
   );
@@ -484,7 +504,7 @@ function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
             {wave === "missing" ? null : gate}
           </>
         ),
-        confirmLabel: "Masukkan ke antrean",
+        confirmLabel: "Kirim bertahap",
         tone: "info",
         icon: PaperAirplaneIcon,
       }}
@@ -500,7 +520,7 @@ function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
           value={s.sent}
           sub={s.delivered || s.bounced ? `${s.delivered} sampai di server penerima${s.bounced ? ` · ${s.bounced} bounce/spam` : ""}` : undefined}
         />
-        <Stat label="Antrean" value={s.pending} sub={s.notQueued ? `${s.notQueued} belum diantrekan` : undefined} />
+        <Stat label="Menunggu dikirim" value={s.pending} sub={s.notQueued ? `${s.notQueued} belum dijadwalkan` : undefined} />
         <Stat label="Gagal / dilewati" value={`${s.failed} / ${s.skipped}`} />
       </StatGroup>
     </div>
@@ -519,23 +539,23 @@ function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
         {row("Non-anggota", nonMember)}
       </div>
       <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
-        {queueButton("pilot", `Pilot: ${data.pilotSize} anggota`, member.notQueued, `${data.pilotSize} pendaftaran anggota pertama masuk antrean. Periksa hasilnya (dasbor Resend, balasan) sebelum gelombang berikutnya.`)}
-        {queueButton("member", `Antrekan semua anggota (${member.notQueued})`, member.notQueued, `${member.notQueued} pendaftaran anggota masuk antrean.`)}
-        {queueButton("non_member", `Antrekan semua non-anggota (${nonMember.notQueued})`, nonMember.notQueued, `${nonMember.notQueued} pendaftaran non-anggota masuk antrean.`)}
+        {queueButton("pilot", `Kirim bertahap: pilot ${data.pilotSize} anggota`, member.notQueued, `${data.pilotSize} pendaftaran anggota pertama akan dikirim bertahap. Periksa hasilnya (dasbor Resend, balasan) sebelum mengirim ke yang lain.`)}
+        {queueButton("member", `Kirim bertahap semua anggota (${member.notQueued})`, member.notQueued, `${member.notQueued} pendaftaran anggota akan dikirim bertahap.`)}
+        {queueButton("non_member", `Kirim bertahap semua non-anggota (${nonMember.notQueued})`, nonMember.notQueued, `${nonMember.notQueued} pendaftaran non-anggota akan dikirim bertahap.`)}
         {queueButton(
           "missing",
-          "Antrekan yang belum menerima",
+          "Kirim bertahap yang belum menerima",
           1,
-          "Pendaftaran yang belum pernah diantrekan, dan email terkirim yang belum memuat semua QR terbaru (peserta ditambah setelahnya), masuk antrean.",
+          "Pendaftaran yang belum pernah dijadwalkan, dan email terkirim yang belum memuat semua QR terbaru (peserta ditambah setelahnya), akan dikirim bertahap.",
         )}
       </div>
       <div className="mt-5 grid gap-4 border-t border-slate-100 pt-4 lg:grid-cols-[1fr_auto]">
         <SendLoop enabled={approved && campaign.status === "sending"} remaining={remaining} />
         <div className="flex flex-wrap items-start gap-2">
           {campaign.status === "paused" ? (
-            <ActionButton intent="resume" label="Lanjutkan" icon={PlayIcon} tone="success" disabled={!approved} />
+            <ActionButton intent="resume" label="Lanjutkan pengiriman" icon={PlayIcon} tone="success" disabled={!approved} />
           ) : (
-            <ActionButton intent="pause" label="Jeda semua pengiriman" icon={PauseIcon} tone="neutral" disabled={campaign.status !== "sending"} />
+            <ActionButton intent="pause" label="Hentikan sementara" icon={PauseIcon} tone="neutral" disabled={campaign.status !== "sending"} />
           )}
         </div>
       </div>

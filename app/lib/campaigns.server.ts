@@ -356,7 +356,7 @@ export async function setCampaignPaused(db: D1Database, actor: string, paused: b
     auditStatement(db, actor, paused ? "campaign.pause" : "campaign.resume", REMINDER_CAMPAIGN_ID, undefined, nowIso),
   ]);
   if ((res[0].meta.changes ?? 0) === 0) return { ok: false, message: "Setujui dulu satu desain." };
-  return { ok: true, message: paused ? "Pengiriman dijeda." : "Pengiriman dilanjutkan." };
+  return { ok: true, message: paused ? "Pengiriman dihentikan sementara." : "Pengiriman dilanjutkan." };
 }
 
 // ------------------------------------------------------------------------------------------------ queueing
@@ -418,8 +418,8 @@ export async function queueWave(
   const res = await db.batch(stmts);
   const queued = (res[0].meta.changes ?? 0) + (wave === "missing" ? (res[1].meta.changes ?? 0) : 0);
   await auditStatement(db, actor, "campaign.queue", campaign.id, { wave, queued }, nowIso).run();
-  const paused = campaign.status === "paused" ? " Status masih dijeda: tekan Lanjutkan untuk mengirim." : "";
-  return { ok: true, queued, message: `${queued} email masuk antrean.${paused}` };
+  const paused = campaign.status === "paused" ? " Pengiriman masih dihentikan sementara: tekan Lanjutkan pengiriman untuk mengirim." : "";
+  return { ok: true, queued, message: `${queued} email akan dikirim bertahap.${paused}` };
 }
 
 /** Make failed rows sendable again (attempt counter reset). */
@@ -435,7 +435,7 @@ export async function retryFailed(db: D1Database, actor: string, now = new Date(
       .bind(nowIso, REMINDER_CAMPAIGN_ID, CAMPAIGN_MAX_ATTEMPTS),
     auditStatement(db, actor, "campaign.retry", REMINDER_CAMPAIGN_ID, undefined, nowIso),
   ]);
-  return { ok: true, message: `${res[0].meta.changes ?? 0} email gagal dimasukkan lagi ke antrean.` };
+  return { ok: true, message: `${res[0].meta.changes ?? 0} email yang gagal akan dikirim ulang secara bertahap.` };
 }
 
 // ------------------------------------------------------------------------------------------------ sending
@@ -561,26 +561,40 @@ export async function remainingCount(db: D1Database) {
 }
 
 /**
- * The admin page's "Kirim" loop calls this once per request: send the next queued email (one family), report what is
- * left. Stops (ok:false) when the campaign is paused or the content changed since approval.
+ * The admin page's "Percepat pengiriman" loop calls this once per request: send the next queued email (one family),
+ * report what is left. `stop` tells the loop to end: paused, content changed since approval, or nothing sendable now.
  */
-export async function sendNext(db: D1Database, cfg: EmailConfig, now = new Date()): Promise<Result & { remaining: number; sent: boolean }> {
+export async function sendNext(
+  db: D1Database,
+  cfg: EmailConfig,
+  now = new Date(),
+): Promise<Result & { remaining: number; sent: boolean; stop: boolean }> {
   const campaign = await getCampaign(db);
-  if (campaign?.status !== "sending") return { ok: false, sent: false, remaining: await remainingCount(db), message: "Pengiriman sedang dijeda." };
+  if (campaign?.status !== "sending") {
+    return { ok: false, stop: true, sent: false, remaining: await remainingCount(db), message: "Pengiriman sedang dihentikan sementara." };
+  }
   const g = await guard(db, cfg, campaign);
-  if ("error" in g) return { ok: false, sent: false, remaining: await remainingCount(db), message: g.error! };
+  if ("error" in g) return { ok: false, stop: true, sent: false, remaining: await remainingCount(db), message: g.error! };
   const next = await db
     .prepare(NEXT_SQL)
     .bind(campaign.id, CAMPAIGN_MAX_ATTEMPTS, new Date(now.getTime() - CAMPAIGN_LEASE_MS).toISOString(), 1)
     .first<{ id: string }>();
   if (!next) {
+    // Nothing sendable right now: queue empty, or only emails that just failed (retried later by the 5-minute job).
     const remaining = await remainingCount(db);
-    return { ok: true, sent: false, remaining, message: remaining ? "Menunggu email yang sedang dikirim pengirim lain." : "Antrean kosong." };
+    return {
+      ok: true,
+      stop: true,
+      sent: false,
+      remaining,
+      message: remaining ? `Selesai untuk sekarang. ${remaining} email akan dicoba lagi otomatis.` : "Semua email sudah dikirim.",
+    };
   }
   const r = await deliverOne(db, cfg, g, next.id, { now });
   const remaining = await remainingCount(db);
-  if (!r.ok) return { ok: false, sent: false, remaining, message: `Gagal: ${r.error}` };
-  return { ok: true, sent: !r.skipped, remaining, message: r.skipped ? "Dilewati (pendaftaran berubah)." : `Terkirim (${r.tickets} QR).` };
+  // A single failure does not stop the speed-up loop: the email shows under "Perlu diperiksa" and is retried later.
+  if (!r.ok) return { ok: false, stop: false, sent: false, remaining, message: `Gagal: ${r.error}` };
+  return { ok: true, stop: false, sent: !r.skipped, remaining, message: r.skipped ? "Dilewati (pendaftaran berubah)." : `Terkirim (${r.tickets} QR).` };
 }
 
 /**
