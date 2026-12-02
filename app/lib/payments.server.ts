@@ -403,6 +403,11 @@ export async function deleteRegistration(
          SELECT p.qr_token, ?, 'admin_deleted', ? FROM participants p WHERE p.registration_id = ? AND p.qr_token IS NOT NULL AND ${logged}`,
       )
       .bind(reg.event_id, nowIso, registrationId, nowIso, actor, registrationId),
+    // Campaign emails (final reminder) sent to this registration: no foreign key, removed explicitly.
+    db
+      .prepare(`DELETE FROM email_campaign_tickets WHERE delivery_id IN (SELECT id FROM email_campaign_deliveries WHERE registration_id = ?) AND ${logged}`)
+      .bind(registrationId, nowIso, actor, registrationId),
+    db.prepare(`DELETE FROM email_campaign_deliveries WHERE registration_id = ? AND ${logged}`).bind(registrationId, nowIso, actor, registrationId),
     db.prepare(`DELETE FROM participants WHERE registration_id = ? AND ${logged}`).bind(registrationId, nowIso, actor, registrationId),
     db.prepare(`DELETE FROM email_log WHERE registration_id = ? AND ${logged}`).bind(registrationId, nowIso, actor, registrationId),
     db.prepare(`DELETE FROM dev_outbox WHERE registration_id = ? AND ${logged}`).bind(registrationId, nowIso, actor, registrationId),

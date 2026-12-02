@@ -2,6 +2,7 @@ import { anonymiseCheckinData } from "./checkin.server";
 import { purgeExpiredViewers } from "./viewers.server";
 import { runRetention, type RetentionReport } from "./retention.server";
 import { auditStatement } from "./db.server";
+import { sweepCampaign } from "./campaigns.server";
 import { MAX_EMAIL_ATTEMPTS, deliverEmail, type EmailConfig, type EmailKind } from "./email/send.server";
 
 export interface JobReport {
@@ -14,6 +15,8 @@ export interface JobReport {
   anonymised?: number;
   /** Automatic data deletion (event end + 90 days): warnings sent / data purged; only present when something happened. */
   retention?: RetentionReport;
+  /** Campaign emails sent / left for the next run (final reminder); only present when something happened. */
+  campaign?: { sent: number; deferred: number };
 }
 
 /**
@@ -143,6 +146,15 @@ export async function runDeadlineJob(db: D1Database, cfg: EmailConfig, now = new
     }
     const r = await deliverEmail(db, cfg, row.registration_id, row.kind, { now });
     if (r.ok && !r.skipped) report.retried++;
+  }
+
+  // Campaign emails (final reminder): leftovers of a wave while the campaign is 'sending', within the remaining QR budget.
+  // Isolated: a problem here must never stop the outbox or retention.
+  try {
+    const campaign = await sweepCampaign(db, cfg, now, QR_BUDGET_PER_RUN - qrUsed);
+    if (campaign.sent || campaign.deferred) report.campaign = campaign;
+  } catch (err) {
+    console.error("campaign sweep failed:", String((err as Error)?.message ?? err).slice(0, 300));
   }
 
   // Retention: the check-in log loses who/where 30 days after the event (idempotent, one cheap query otherwise).

@@ -22,3 +22,8 @@ GOOGLE_CLIENT_SECRET=
 
 # Local only: act as this scanner in the check-in app (/scan). The email must exist in the scanners table. Leave empty to test the real PIN login.
 DEV_SCANNER_EMAIL=
+
+# Final reminder email (local test sends): attach poster/map/logo instead of linking them (recipients cannot open localhost)
+EMAIL_INLINE_IMAGES=true
+# "resend" = TEST sends of the reminder go out for real (needs RESEND_API_KEY); everything else stays EMAIL_MODE=log
+EMAIL_TEST_MODE=log

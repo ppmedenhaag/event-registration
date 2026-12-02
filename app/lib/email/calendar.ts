@@ -65,7 +65,7 @@ function fold(line: string): string {
 }
 
 /** The calendar file. UID is stable per event, so adding it twice updates the same entry instead of duplicating it. */
-export function buildIcs(e: CalendarEvent, now: Date = new Date()): string {
+export function buildIcs(e: CalendarEvent, now: Date = new Date(), sequence = 0): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -75,6 +75,8 @@ export function buildIcs(e: CalendarEvent, now: Date = new Date()): string {
     "BEGIN:VEVENT",
     `UID:${e.slug}@event.ppmedenhaag.nl`,
     `DTSTAMP:${icsStamp(now.toISOString())}`,
+    // A higher SEQUENCE (with the same UID) tells calendars to UPDATE an entry added earlier, e.g. a corrected end time.
+    ...(sequence > 0 ? [`SEQUENCE:${sequence}`] : []),
     `DTSTART:${icsStamp(e.starts_at)}`,
     `DTEND:${icsStamp(e.ends_at)}`,
     `SUMMARY:${icsEscape(summary(e))}`,
@@ -94,10 +96,10 @@ export function buildIcs(e: CalendarEvent, now: Date = new Date()): string {
   return lines.map(fold).join("\r\n") + "\r\n";
 }
 
-export function icsAttachment(e: CalendarEvent, now?: Date) {
+export function icsAttachment(e: CalendarEvent, now?: Date, sequence = 0) {
   return {
     filename: "kajian-ppme-den-haag.ics",
-    contentBase64: bytesToBase64(new TextEncoder().encode(buildIcs(e, now))),
+    contentBase64: bytesToBase64(new TextEncoder().encode(buildIcs(e, now, sequence))),
     contentType: "text/calendar; charset=utf-8",
   };
 }

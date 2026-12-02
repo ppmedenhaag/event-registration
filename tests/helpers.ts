@@ -45,6 +45,11 @@ export async function resetDb(db: D1Database, quotas: { member?: number; nonMemb
     db.prepare("DELETE FROM revoked_tickets"),
     db.prepare("DELETE FROM retention_log"),
     db.prepare("DELETE FROM escalation_contacts"),
+    db.prepare("DELETE FROM email_campaign_tickets"),
+    db.prepare("DELETE FROM email_campaign_deliveries"),
+    db.prepare(
+      "UPDATE email_campaigns SET status = 'draft', approved_variant = NULL, approved_version = NULL, approved_by = NULL, approved_at = NULL, test_recipients = ''",
+    ),
     db.prepare("DELETE FROM participants"),
     db.prepare("DELETE FROM registrations"),
     db

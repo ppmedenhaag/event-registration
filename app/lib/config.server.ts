@@ -18,6 +18,14 @@ export interface AppEnv {
   PUBLIC_APP_URL?: string;
   /** Origin of the ADMIN Worker (e.g. https://event-admin.ppmedenhaag.nl): links in emails to admins, which the cron also sends. */
   ADMIN_APP_URL?: string;
+  /** Campaign emails: origin of poster/map/logo (default PUBLIC_APP_URL). */
+  EMAIL_ASSET_URL?: string;
+  /** Campaign emails: "true" attaches the images instead of linking them (local test sends). */
+  EMAIL_INLINE_IMAGES?: string;
+  /** Campaign TEST sends only: "resend" sends real test emails even when EMAIL_MODE is "log" (local development). */
+  EMAIL_TEST_MODE?: string;
+  /** Signing secret ("whsec_...") of the Resend webhook /webhooks/resend (admin Worker); unset = endpoint 404. */
+  RESEND_WEBHOOK_SECRET?: string;
   /** Seed list for the admins table (first run only). */
   ADMIN_EMAILS?: string;
   /** Optional Google sign-in on /admin/login: both must be set (client id = var, secret = `wrangler secret put`). */
@@ -71,6 +79,9 @@ export function emailConfig(env: AppEnv): EmailConfig {
     bank: bankInfo(env),
     publicUrl: env.PUBLIC_APP_URL?.trim().replace(/\/$/, "") || undefined,
     adminUrl: env.ADMIN_APP_URL?.trim().replace(/\/$/, "") || undefined,
+    assetUrl: env.EMAIL_ASSET_URL?.trim().replace(/\/$/, "") || undefined,
+    inlineImages: env.EMAIL_INLINE_IMAGES?.trim().toLowerCase() === "true",
+    testMode: env.EMAIL_TEST_MODE === "resend" ? "resend" : env.EMAIL_TEST_MODE === "log" ? "log" : undefined,
   };
 }
 

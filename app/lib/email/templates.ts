@@ -234,7 +234,7 @@ export function confirmationEmail(
 }
 
 /** Voluntary infaq block with the payment button. Left out when the event has no infaq link. */
-function infaqSection(url: string | null | undefined) {
+export function infaqSection(url: string | null | undefined) {
   if (!url) return "";
   return (
     heading("Dukungan Infaq untuk Dakwah dan Kajian") +

@@ -1,4 +1,5 @@
 import { addAdmin, removeAdmin } from "./admins.server";
+import { resendForRegistration } from "./campaigns.server";
 import { adminCheckin, adminUndoCheckin } from "./checkin.server";
 import { localInputToUtcIso } from "./format";
 import {
@@ -86,6 +87,8 @@ export async function handleAdminIntent(env: AppEnv, actor: string, form: FormDa
         ? { ok: true, message: "Email dikirim ulang." }
         : { ok: false, message: `Email gagal dikirim: ${mail.error}` };
     }
+    case "resend-reminder":
+      return resendForRegistration(env.DB, cfg, actor, id);
     case "add-scanners":
       return addScanners(env.DB, actor, String(form.get("emails") ?? ""), form.get("role") === "lead" ? "lead" : "scanner");
     case "set-scanner-role":

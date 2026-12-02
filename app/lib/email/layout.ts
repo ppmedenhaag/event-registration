@@ -90,13 +90,18 @@ export interface ShellArgs {
   /** Absolute origin for the logo (e.g. https://event.ppmedenhaag.nl); without it the logo is replaced by text. */
   origin?: string;
   contact: string;
+  /** Logo image source overriding `${origin}/logo-ppme.png` (e.g. "cid:logo" when images are attached). */
+  logoSrc?: string;
+  /** Trusted HTML for an edge-to-edge row between the header and the title (e.g. the event poster). */
+  hero?: string;
 }
 
 /** The full HTML document: logo header, eyebrow + title, salam, body, sign-off and footer. */
 export function emailShell(a: ShellArgs): string {
   const origin = a.origin?.replace(/\/$/, "");
-  const logo = origin
-    ? `<img src="${escapeHtml(origin)}/logo-ppme.png" width="77" height="40" alt="PPME Den Haag" style="display:block;height:40px;width:auto;">`
+  const logoSrc = a.logoSrc ?? (origin ? `${origin}/logo-ppme.png` : null);
+  const logo = logoSrc
+    ? `<img src="${escapeHtml(logoSrc)}" width="77" height="40" alt="PPME Den Haag" style="display:block;height:40px;width:auto;">`
     : `<span style="font-family:${FONT};font-size:16px;line-height:24px;font-weight:700;color:${BRAND_DARK};">PPME Den Haag</span>`;
   return `<!DOCTYPE html>
 <html lang="id" xmlns="http://www.w3.org/1999/xhtml">
@@ -138,7 +143,7 @@ export function emailShell(a: ShellArgs): string {
               </tr>
             </table>
           </td>
-        </tr>
+        </tr>${a.hero ? `\n        <tr>\n          <td style="padding:0;">${a.hero}</td>\n        </tr>` : ""}
         <tr>
           <td class="px" style="padding:28px 20px 8px 20px;">
             <p style="margin:0 0 10px 0;font-family:${FONT};font-size:11px;line-height:16px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:${BRAND};">${escapeHtml(a.eyebrow)}</p>

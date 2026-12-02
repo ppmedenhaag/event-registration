@@ -26,6 +26,7 @@ import { buttonClass } from "~/components/ui";
 import { handleAdminIntent } from "~/lib/admin-actions.server";
 import { adminEmailContext } from "~/lib/admin-context";
 import { auditFor, emailLogFor } from "~/lib/admin.server";
+import { campaignStatusFor } from "~/lib/campaigns.server";
 import { getEventById, getParticipants, getRegistration } from "~/lib/db.server";
 import { quotaSummary } from "~/lib/registration.server";
 import { getAppEnv } from "~/lib/env.server";
@@ -35,10 +36,11 @@ export async function loader({ params }: Route.LoaderArgs) {
   const env = getAppEnv();
   const reg = await getRegistration(env.DB, params.id);
   if (!reg) throw data("Pendaftaran tidak ditemukan.", { status: 404 });
-  const [participants, emails, audit] = await Promise.all([
+  const [participants, emails, audit, reminder] = await Promise.all([
     getParticipants(env.DB, reg.id),
     emailLogFor(env.DB, reg.id),
     auditFor(env.DB, reg.id),
+    campaignStatusFor(env.DB, reg.id),
   ]);
   const event = reg.status === "pending_membership" || reg.status === "rejected_membership" ? await getEventById(env.DB, reg.event_id) : null;
   const quota = event ? await quotaSummary(env.DB, event) : null;
@@ -47,7 +49,7 @@ export async function loader({ params }: Route.LoaderArgs) {
   const nowIso = new Date().toISOString();
   const effectiveStatus =
     reg.status === "pending_payment" && reg.pay_deadline && reg.pay_deadline <= nowIso ? "expired" : reg.status;
-  return { reg, participants, emails, audit, effectiveStatus, convert, canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment" };
+  return { reg, participants, emails, audit, reminder, effectiveStatus, convert, canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment" };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -67,7 +69,7 @@ const EMAIL_LABEL: Record<string, string> = {
 };
 
 export default function RegistrationDetail({ loaderData }: Route.ComponentProps) {
-  const { reg, participants, emails, audit, effectiveStatus, convert, canConfirm } = loaderData;
+  const { reg, participants, emails, audit, reminder, effectiveStatus, convert, canConfirm } = loaderData;
   const [showTickets, setShowTickets] = useState(false);
 
   return (
@@ -445,6 +447,56 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
                     icon={PaperAirplaneIcon}
                   />
                 )}
+              </div>
+            ) : null}
+            {reminder && reg.source === "online" && reg.status === "accepted" && reg.email ? (
+              <div className="mt-5 border-t border-slate-100 pt-4 text-sm">
+                <div className="font-medium text-slate-900">Email pengingat akhir</div>
+                <div
+                  className={`text-xs ${
+                    reminder.delivery_status === "bounced" || reminder.delivery_status === "complained" || reminder.status === "failed"
+                      ? "text-red-600"
+                      : reminder.status === "sent"
+                        ? "text-emerald-700"
+                        : "text-slate-500"
+                  }`}
+                >
+                  {reminder.status === "sent"
+                    ? `terkirim ${formatDateTime(reminder.sent_at)}${(reminder.send_count ?? 0) > 1 ? ` (${reminder.send_count}x)` : ""} · ${reminder.tickets_sent}/${reminder.tickets_now} QR` +
+                      (reminder.delivery_status === "delivered"
+                        ? " · sampai di server penerima"
+                        : reminder.delivery_status === "delayed"
+                          ? " · tertunda"
+                          : reminder.delivery_status === "bounced"
+                            ? ` · BOUNCE: ${reminder.delivery_detail ?? ""} (periksa alamat email, hubungi lewat WhatsApp)`
+                            : reminder.delivery_status === "complained"
+                              ? " · ditandai spam oleh penerima"
+                              : "")
+                    : reminder.status === "pending"
+                      ? "dalam antrean"
+                      : reminder.status === "failed"
+                        ? `gagal: ${reminder.last_error}`
+                        : reminder.status === "skipped"
+                          ? `dilewati: ${reminder.last_error}`
+                          : "belum dikirim"}
+                </div>
+                <div className="mt-3">
+                  <ActionButton
+                    intent="resend-reminder"
+                    registrationId={reg.id}
+                    label={reminder.status === "sent" ? "Kirim ulang pengingat" : "Kirim pengingat sekarang"}
+                    tone="neutral"
+                    icon={PaperAirplaneIcon}
+                    disabled={!reminder.approved}
+                    confirm={{
+                      title: "Kirim email pengingat",
+                      description: "Email pengingat akhir (desain yang disetujui, dengan QR Code semua peserta) dikirim ke pendaftar ini.",
+                      confirmLabel: "Kirim",
+                      tone: "info",
+                      icon: EnvelopeIcon,
+                    }}
+                  />
+                </div>
               </div>
             ) : null}
           </Panel>
