@@ -276,7 +276,13 @@ export async function purgeEvent(db: D1Database, event: EventRow, due: Date, now
          detail = NULL
        WHERE (at <= '${dueIso}' OR target IN ${regs}) AND action NOT LIKE 'retention.%' AND ${gate}`,
     ),
-    // 4. The personal data itself, children before parents.
+    // 4. The personal data itself, children before parents. Campaign emails first (live rows and the panitia test rows).
+    db.prepare(
+      `DELETE FROM email_campaign_tickets WHERE delivery_id IN (SELECT d.id FROM email_campaign_deliveries d
+         JOIN email_campaigns c ON c.id = d.campaign_id WHERE c.event_id = ${id}) AND ${gate}`,
+    ),
+    db.prepare(`DELETE FROM email_campaign_deliveries WHERE campaign_id IN (SELECT id FROM email_campaigns WHERE event_id = ${id}) AND ${gate}`),
+    db.prepare(`UPDATE email_campaigns SET test_recipients = '' WHERE event_id = ${id} AND ${gate}`),
     db.prepare(`DELETE FROM participants WHERE registration_id IN ${regs} AND ${gate}`),
     db.prepare(`DELETE FROM email_log WHERE registration_id IN ${regs} AND ${gate}`),
     db.prepare(

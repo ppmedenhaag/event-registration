@@ -215,6 +215,11 @@ export async function updateOwnRegistration(
     );
     statements.push(
       db
+        .prepare(`DELETE FROM email_campaign_tickets WHERE participant_id IN (${removed.map(() => "?").join(", ")}) AND ${guard}`)
+        .bind(...removed.map((p) => p.id), reg.id, newRev),
+    );
+    statements.push(
+      db
         .prepare(
           `DELETE FROM participants WHERE registration_id = ? AND id IN (${removed.map(() => "?").join(", ")}) AND ${guard}`,
         )
@@ -367,6 +372,10 @@ export async function cancelOwnRegistration(
          SELECT p.qr_token, ?, 'self_cancelled', ? FROM participants p WHERE p.registration_id = ? AND p.qr_token IS NOT NULL AND ${logged}`,
       )
       .bind(event.id, nowIso, reg.id, ...bindLogged),
+    db
+      .prepare(`DELETE FROM email_campaign_tickets WHERE delivery_id IN (SELECT id FROM email_campaign_deliveries WHERE registration_id = ?) AND ${logged}`)
+      .bind(reg.id, ...bindLogged),
+    db.prepare(`DELETE FROM email_campaign_deliveries WHERE registration_id = ? AND ${logged}`).bind(reg.id, ...bindLogged),
     db.prepare(`DELETE FROM participants WHERE registration_id = ? AND ${logged}`).bind(reg.id, ...bindLogged),
     db.prepare(`DELETE FROM email_log WHERE registration_id = ? AND ${logged}`).bind(reg.id, ...bindLogged),
     db.prepare(`DELETE FROM dev_outbox WHERE registration_id = ? AND ${logged}`).bind(reg.id, ...bindLogged),

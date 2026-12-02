@@ -8,6 +8,8 @@ export default [
   route("privacy", "routes/privacy.tsx"),
   route("terms", "routes/terms.tsx"),
   route("e/:slug/pendaftaran-saya", "routes/my-registration.tsx"),
+  // Resend delivery webhook (bounces); admin Worker only, needs RESEND_WEBHOOK_SECRET (404 otherwise).
+  route("webhooks/resend", "routes/webhooks.resend.ts"),
 
   // Check-in app for the scanning team (served only by the check-in Worker, ENABLE_CHECKIN="true"; everything else 404s).
   ...prefix("scan", [
@@ -49,6 +51,8 @@ export default [
       route("briefing", "routes/admin/briefing.tsx"),
       route("settings", "routes/admin/settings.tsx"),
       route("export", "routes/admin/export.tsx"),
+      route("email-pengingat", "routes/admin/email-reminder.tsx"),
+      route("email-pengingat/preview", "routes/admin/email-reminder-preview.tsx"),
       route("outbox", "routes/admin/outbox.tsx"),
       route("outbox/:id/html", "routes/admin/outbox-html.tsx"),
     ]),

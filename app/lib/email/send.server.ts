@@ -26,6 +26,12 @@ export interface EmailConfig {
   publicUrl?: string;
   /** Admin origin for buttons in emails to admins (retention warnings); the buttons are left out when unset. */
   adminUrl?: string;
+  /** Origin of the images in campaign emails (poster, map, logo); defaults to publicUrl. */
+  assetUrl?: string;
+  /** Attach the campaign images (CID) instead of linking them: for local test sends, where localhost is unreachable. */
+  inlineImages?: boolean;
+  /** Mode for campaign TEST sends only (e.g. "resend" locally while everything else stays "log"). */
+  testMode?: "log" | "resend";
 }
 
 export interface Attachment {
@@ -162,7 +168,8 @@ async function buildEmail(db: D1Database, cfg: EmailConfig, registrationId: stri
   return { to: reg.email, subject, html, attachments: [], rev };
 }
 
-async function transport(
+/** Low-level send (Resend or the dev outbox). Callers own the bookkeeping (email_log / campaign deliveries). */
+export async function transport(
   db: D1Database,
   cfg: EmailConfig,
   msg: OutgoingEmail,

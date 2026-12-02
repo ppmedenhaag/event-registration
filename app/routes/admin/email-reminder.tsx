@@ -1,0 +1,599 @@
+import { Field, Label, Textarea } from "@headlessui/react";
+import {
+  ArrowPathIcon,
+  ArrowTopRightOnSquareIcon,
+  BeakerIcon,
+  CheckBadgeIcon,
+  ComputerDesktopIcon,
+  DevicePhoneMobileIcon,
+  EnvelopeIcon,
+  ExclamationTriangleIcon,
+  EyeIcon,
+  PaperAirplaneIcon,
+  PauseIcon,
+  PlayIcon,
+  StopIcon,
+  UserGroupIcon,
+} from "@heroicons/react/24/outline";
+import { useEffect, useRef, useState } from "react";
+import { Link, useFetcher, useRevalidator } from "react-router";
+
+import type { Route } from "./+types/email-reminder";
+import { ActionButton, Notice, PageHeader, Panel, Stat, StatGroup } from "~/components/admin";
+import { inputClass } from "~/components/forms";
+import { Callout, Spinner, buttonClass } from "~/components/ui";
+import { adminEmailContext } from "~/lib/admin-context";
+import {
+  PILOT_SIZE,
+  approveCampaign,
+  campaignOverview,
+  queueWave,
+  reminderVersions,
+  retryFailed,
+  saveTestRecipients,
+  sendNext,
+  sendTestEmails,
+  setCampaignPaused,
+} from "~/lib/campaigns.server";
+import { emailConfig } from "~/lib/config.server";
+import { getEventBySlug } from "~/lib/db.server";
+import { ENABLED_VARIANTS, VARIANT_LABEL, type ReminderVariant } from "~/lib/email/event-reminder";
+import { getAppEnv } from "~/lib/env.server";
+import { formatDateTime, formatLongDate, formatTime } from "~/lib/format";
+
+export function meta() {
+  return [{ title: "Email pengingat – PPME Den Haag" }, { name: "robots", content: "noindex" }];
+}
+
+async function currentEvent() {
+  const env = getAppEnv();
+  const event = await getEventBySlug(env.DB, env.DEFAULT_EVENT_SLUG ?? "");
+  if (!event) throw new Response("Acara tidak ditemukan.", { status: 404 });
+  return { env, event, cfg: emailConfig(env) };
+}
+
+export async function loader() {
+  const { env, event, cfg } = await currentEvent();
+  const overview = await campaignOverview(env.DB);
+  if (!overview) throw new Response("Kampanye belum ada: jalankan migrasi 0025.", { status: 500 });
+  const versions = await reminderVersions(event, cfg.replyTo);
+  return {
+    overview,
+    versions,
+    pilotSize: PILOT_SIZE,
+    event: {
+      when: `${formatLongDate(event.starts_at)}, ${formatTime(event.starts_at)}–${formatTime(event.ends_at)}`,
+      ends: formatTime(event.ends_at),
+    },
+    mode: {
+      live: cfg.mode,
+      test: cfg.testMode ?? cfg.mode,
+      inlineImages: !!cfg.inlineImages,
+      assets: cfg.assetUrl ?? cfg.publicUrl ?? null,
+    },
+  };
+}
+
+export async function action({ request, context }: Route.ActionArgs) {
+  const { env, event, cfg } = await currentEvent();
+  const actor = context.get(adminEmailContext);
+  const form = await request.formData();
+  const text = (k: string) => String(form.get(k) ?? "");
+  switch (text("intent")) {
+    case "save-testers":
+      return saveTestRecipients(env.DB, actor, text("addresses"));
+    case "send-tests":
+      return sendTestEmails(env.DB, cfg, event, actor, text("variants").split(",").filter((v): v is ReminderVariant => ENABLED_VARIANTS.includes(v as ReminderVariant)));
+    case "approve":
+      if (!ENABLED_VARIANTS.includes(text("variant") as ReminderVariant)) return { ok: false, message: "Desain ini tidak tersedia." };
+      return approveCampaign(env.DB, cfg, event, actor, text("variant"), text("version"));
+    case "queue": {
+      const wave = text("wave");
+      if (wave !== "pilot" && wave !== "member" && wave !== "non_member" && wave !== "missing") return { ok: false, message: "Gelombang tidak dikenal." };
+      return queueWave(env.DB, actor, wave);
+    }
+    case "send-next":
+      return sendNext(env.DB, cfg);
+    case "pause":
+      return setCampaignPaused(env.DB, actor, true);
+    case "resume":
+      return setCampaignPaused(env.DB, actor, false);
+    case "retry-failed":
+      return retryFailed(env.DB, actor);
+    default:
+      return { ok: false, message: "Aksi tidak dikenal." };
+  }
+}
+
+const STATUS_LABEL: Record<string, { label: string; className: string }> = {
+  draft: { label: "Draf: belum disetujui", className: "bg-slate-100 text-slate-700" },
+  approved: { label: "Disetujui, belum dikirim", className: "bg-brand-50 text-brand-dark" },
+  sending: { label: "Mengirim", className: "bg-emerald-50 text-emerald-800" },
+  paused: { label: "Dijeda", className: "bg-amber-50 text-amber-800" },
+  done: { label: "Selesai", className: "bg-slate-100 text-slate-700" },
+};
+
+// ---------------------------------------------------------------------------------------------- preview
+
+function PreviewPanel({ versions }: { versions: Record<ReminderVariant, string> }) {
+  const [variant, setVariant] = useState<ReminderVariant>("a");
+  const [width, setWidth] = useState<"phone" | "desktop">("phone");
+  const [banner, setBanner] = useState(false);
+  const src = `/admin/email-pengingat/preview?v=${variant}${banner ? "&test=1" : ""}`;
+  return (
+    <Panel
+      title="Pratinjau (data rekaan)"
+      icon={EyeIcon}
+      actions={
+        <a href={src} target="_blank" rel="noreferrer" className={buttonClass("ghost", "sm")}>
+          <ArrowTopRightOnSquareIcon className="size-4" aria-hidden="true" />
+          Tab baru
+        </a>
+      }
+    >
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Desain" className="inline-flex flex-wrap gap-1">
+          {ENABLED_VARIANTS.map((v) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={variant === v}
+              onClick={() => setVariant(v)}
+              className={buttonClass(variant === v ? "primary" : "secondary", "sm")}
+            >
+              {VARIANT_LABEL[v]}
+              <span className="font-mono text-[11px] opacity-75">v·{versions[v]}</span>
+            </button>
+          ))}
+        </div>
+        <span className="mx-1 hidden h-6 w-px bg-slate-200 sm:block" aria-hidden="true" />
+        <div role="group" aria-label="Lebar" className="inline-flex gap-1">
+          <button type="button" aria-pressed={width === "phone"} onClick={() => setWidth("phone")} className={buttonClass(width === "phone" ? "primary" : "secondary", "sm")}>
+            <DevicePhoneMobileIcon className="size-4" aria-hidden="true" />
+            Ponsel
+          </button>
+          <button type="button" aria-pressed={width === "desktop"} onClick={() => setWidth("desktop")} className={buttonClass(width === "desktop" ? "primary" : "secondary", "sm")}>
+            <ComputerDesktopIcon className="size-4" aria-hidden="true" />
+            Desktop
+          </button>
+          <button type="button" aria-pressed={banner} onClick={() => setBanner((b) => !b)} className={buttonClass(banner ? "primary" : "secondary", "sm")}>
+            <BeakerIcon className="size-4" aria-hidden="true" />
+            Banner tes
+          </button>
+        </div>
+      </div>
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
+        <iframe
+          key={src}
+          title="Pratinjau email pengingat"
+          src={src}
+          sandbox=""
+          className="mx-auto block h-[75vh] max-w-full border-0 bg-white shadow-sm"
+          style={{ width: width === "phone" ? 375 : 700 }}
+        />
+      </div>
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------- tests
+
+function TestPanel({
+  recipients,
+  tests,
+  mode,
+}: {
+  recipients: string;
+  tests: Route.ComponentProps["loaderData"]["overview"]["tests"];
+  mode: Route.ComponentProps["loaderData"]["mode"];
+}) {
+  const save = useFetcher<{ ok: boolean; message: string }>();
+  const [chosen, setChosen] = useState<ReminderVariant[]>([...ENABLED_VARIANTS]);
+  const toggle = (v: ReminderVariant) => setChosen((c) => (c.includes(v) ? c.filter((x) => x !== v) : [...c, v].sort()));
+  const count = recipients.split("\n").filter(Boolean).length;
+  return (
+    <Panel title="Kirim tes ke panitia" icon={BeakerIcon}>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <save.Form method="post" className="space-y-3">
+          <input type="hidden" name="intent" value="save-testers" />
+          <Field>
+            <Label className="mb-1.5 block text-sm font-medium text-slate-700">Alamat penguji</Label>
+            <Textarea name="addresses" rows={6} defaultValue={recipients} className={`${inputClass} font-mono text-[13px] leading-relaxed`} />
+            <p className="mt-1.5 text-xs text-slate-500">Satu alamat per baris (maks. 10). Email tes memakai keluarga rekaan dan kode QR latihan, bukan data peserta.</p>
+          </Field>
+          <button type="submit" disabled={save.state !== "idle"} className={buttonClass("secondary", "sm")}>
+            {save.state !== "idle" ? <Spinner /> : null}
+            Simpan alamat
+          </button>
+          <Notice result={save.data} />
+        </save.Form>
+
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">Desain yang dikirim (setiap penguji menerima satu email per desain):</p>
+          <div role="group" aria-label="Desain untuk tes" className="flex flex-wrap gap-1">
+            {ENABLED_VARIANTS.map((v) => (
+              <button key={v} type="button" aria-pressed={chosen.includes(v)} onClick={() => toggle(v)} className={buttonClass(chosen.includes(v) ? "primary" : "secondary", "sm")}>
+                {VARIANT_LABEL[v]}
+              </button>
+            ))}
+          </div>
+          <ul className="space-y-1 text-xs text-slate-500">
+            <li>
+              {mode.test === "resend" ? (
+                <>
+                  Email tes <strong className="text-slate-700">dikirim sungguhan</strong> lewat Resend ke alamat penguji.
+                </>
+              ) : (
+                <>
+                  Email tes <strong className="text-slate-700">tidak dikirim</strong>, hanya disimpan di{" "}
+                  <Link to="/admin/outbox" className="font-medium text-brand hover:text-brand-dark">
+                    Outbox email
+                  </Link>{" "}
+                  (atur <code>EMAIL_TEST_MODE=resend</code> untuk mengirim sungguhan).
+                </>
+              )}
+            </li>
+            <li>
+              {mode.inlineImages
+                ? "Poster, peta dan logo ikut dilampirkan di dalam email (penguji tidak bisa membuka localhost)."
+                : mode.assets
+                  ? `Poster, peta dan logo dimuat dari ${mode.assets}.`
+                  : "Poster, peta dan logo tidak ditampilkan (alamat gambar belum diatur)."}
+            </li>
+          </ul>
+          <ActionButton
+            intent="send-tests"
+            label={`Kirim tes (${chosen.length * count} email)`}
+            icon={PaperAirplaneIcon}
+            size="md"
+            disabled={chosen.length === 0 || count === 0}
+            extra={{ variants: chosen.join(",") }}
+            confirm={{
+              title: "Kirim email tes",
+              description: (
+                <>
+                  {chosen.length} desain ke {count} penguji = <strong>{chosen.length * count} email</strong>
+                  {mode.test === "resend" ? " (email nyata lewat Resend, dihitung dalam kuota harian)." : " (mode log, tidak terkirim)."}
+                </>
+              ),
+              confirmLabel: "Kirim",
+              tone: "info",
+              icon: EnvelopeIcon,
+            }}
+          />
+        </div>
+      </div>
+      {tests.length ? (
+        <div className="mt-6 overflow-x-auto border-t border-slate-100 pt-4">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr>
+                <th className="py-1.5 pr-3 font-medium">Penguji</th>
+                <th className="py-1.5 pr-3 font-medium">Desain</th>
+                <th className="py-1.5 pr-3 font-medium">Versi</th>
+                <th className="py-1.5 pr-3 font-medium">Status</th>
+                <th className="py-1.5 font-medium">Waktu</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {tests.map((t, i) => (
+                <tr key={i}>
+                  <td className="py-1.5 pr-3 break-all">{t.test_address}</td>
+                  <td className="py-1.5 pr-3 uppercase">{t.variant}</td>
+                  <td className="py-1.5 pr-3 font-mono text-xs">{t.version}</td>
+                  <td
+                    className={`py-1.5 pr-3 ${
+                      t.delivery_status === "bounced" || t.delivery_status === "complained" || t.status === "failed"
+                        ? "text-red-600"
+                        : t.status === "sent"
+                          ? "text-emerald-700"
+                          : "text-amber-700"
+                    }`}
+                  >
+                    {t.status === "sent" ? `terkirim${t.send_count > 1 ? ` ${t.send_count}x` : ""}` : t.status === "failed" ? `gagal: ${t.last_error}` : t.status}
+                    {t.status === "sent" && t.delivery_status
+                      ? ` · ${
+                          t.delivery_status === "delivered"
+                            ? "sampai"
+                            : t.delivery_status === "delayed"
+                              ? "tertunda"
+                              : t.delivery_status === "complained"
+                                ? "ditandai spam"
+                                : `bounce (${t.delivery_detail})`
+                        }`
+                      : ""}
+                  </td>
+                  <td className="py-1.5 tabular-nums text-slate-500">{formatDateTime(t.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------- approval
+
+function ApprovePanel({
+  campaign,
+  versions,
+}: {
+  campaign: Route.ComponentProps["loaderData"]["overview"]["campaign"];
+  versions: Record<ReminderVariant, string>;
+}) {
+  const [variant, setVariant] = useState<ReminderVariant>(campaign.approved_variant && ENABLED_VARIANTS.includes(campaign.approved_variant) ? campaign.approved_variant : ENABLED_VARIANTS[0]);
+  const stale = campaign.approved_variant && versions[campaign.approved_variant] !== campaign.approved_version;
+  return (
+    <Panel title="Persetujuan desain" icon={CheckBadgeIcon}>
+      {campaign.approved_variant ? (
+        <p className="mb-3 text-sm text-slate-700">
+          Disetujui: <strong>{VARIANT_LABEL[campaign.approved_variant]}</strong>, versi{" "}
+          <span className="font-mono">{campaign.approved_version}</span> oleh {campaign.approved_by} ({formatDateTime(campaign.approved_at)}).
+        </p>
+      ) : (
+        <p className="mb-3 text-sm text-slate-600">Belum ada desain yang disetujui. Email ke peserta hanya bisa dikirim setelah satu desain disetujui.</p>
+      )}
+      {stale ? (
+        <Callout tone="warning" icon={ExclamationTriangleIcon} className="mb-3">
+          Isi email berubah sejak disetujui (sekarang versi <span className="font-mono">{versions[campaign.approved_variant!]}</span>). Pengiriman
+          berhenti sampai desain disetujui ulang.
+        </Callout>
+      ) : null}
+      <div role="radiogroup" aria-label="Desain yang dikirim" className="mb-3 grid gap-2 sm:grid-cols-2">
+        {ENABLED_VARIANTS.map((v) => (
+          <button
+            key={v}
+            type="button"
+            role="radio"
+            aria-checked={variant === v}
+            onClick={() => setVariant(v)}
+            className={`rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${
+              variant === v ? "border-brand bg-brand-50/70 text-brand-dark" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+            }`}
+          >
+            <span className="block font-semibold">{VARIANT_LABEL[v]}</span>
+            <span className="font-mono text-xs opacity-75">versi {versions[v]}</span>
+          </button>
+        ))}
+      </div>
+      <ActionButton
+        intent="approve"
+        label={`Setujui desain ${variant.toUpperCase()} (versi ${versions[variant]})`}
+        icon={CheckBadgeIcon}
+        size="md"
+        extra={{ variant, version: versions[variant] }}
+        confirm={{
+          title: "Setujui desain",
+          description: (
+            <>
+              Desain <strong>{VARIANT_LABEL[variant]}</strong>, versi <span className="font-mono">{versions[variant]}</span>, akan dipakai untuk semua email ke
+              peserta. Perubahan teks, desain atau pengaturan acara setelah ini membutuhkan persetujuan ulang.
+            </>
+          ),
+          confirmLabel: "Setujui",
+          tone: "info",
+          icon: CheckBadgeIcon,
+        }}
+      />
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------- sending
+
+type SendResult = { ok: boolean; message: string; remaining?: number; sent?: boolean };
+
+/** Sends one family per request while running; stops on pause, error, empty queue or the Stop button. */
+function SendLoop({ enabled, remaining }: { enabled: boolean; remaining: number }) {
+  const fetcher = useFetcher<SendResult>();
+  const revalidator = useRevalidator();
+  const [running, setRunning] = useState(false);
+  const [sent, setSent] = useState(0);
+  const [last, setLast] = useState<SendResult | null>(null);
+  const handled = useRef<SendResult | undefined>(undefined);
+
+  useEffect(() => {
+    if (!running || fetcher.state !== "idle") return;
+    const d = fetcher.data;
+    if (d && d !== handled.current) {
+      handled.current = d;
+      setLast(d);
+      if (d.sent) setSent((n) => n + 1);
+      if (!d.ok || d.remaining === 0) {
+        setRunning(false);
+        revalidator.revalidate();
+        return;
+      }
+    }
+    const t = setTimeout(() => fetcher.submit({ intent: "send-next" }, { method: "post" }), d ? 700 : 0);
+    return () => clearTimeout(t);
+  }, [running, fetcher.state, fetcher.data, fetcher, revalidator]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {running ? (
+          <button type="button" onClick={() => setRunning(false)} className={buttonClass("danger", "md")}>
+            <StopIcon className="size-4" aria-hidden="true" />
+            Berhenti
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!enabled || remaining === 0}
+            onClick={() => {
+              handled.current = fetcher.data;
+              setSent(0);
+              setRunning(true);
+            }}
+            className={buttonClass("success", "md")}
+          >
+            <PlayIcon className="size-4" aria-hidden="true" />
+            Kirim antrean sekarang ({remaining})
+          </button>
+        )}
+        {running ? (
+          <span className="inline-flex items-center gap-2 text-sm text-slate-700">
+            <Spinner /> {sent} terkirim di sesi ini · sisa {last?.remaining ?? remaining}
+          </span>
+        ) : sent ? (
+          <span className="text-sm text-slate-700">{sent} terkirim di sesi ini.</span>
+        ) : null}
+      </div>
+      {last ? <Notice result={last} /> : null}
+      <p className="text-xs text-slate-500">
+        Halaman ini mengirim satu keluarga per permintaan selama tombol aktif (menutup tab = berhenti). Sisa antrean juga dikirim otomatis oleh tugas
+        5 menit selama status &ldquo;Mengirim&rdquo;.
+      </p>
+    </div>
+  );
+}
+
+function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
+  const { campaign, stats, remaining } = data.overview;
+  const approved = !!campaign.approved_version && !(campaign.approved_variant && data.versions[campaign.approved_variant] !== campaign.approved_version);
+  const status = STATUS_LABEL[campaign.status] ?? STATUS_LABEL.draft;
+  const member = stats.find((s) => s.group === "member")!;
+  const nonMember = stats.find((s) => s.group === "non_member")!;
+  const gate = (
+    <ul className="mt-2 list-disc space-y-1 pl-5">
+      <li>
+        <strong>Paket Resend Pro ($20) sudah dibeli?</strong> Paket gratis hanya ~100 email per hari.
+      </li>
+      <li>
+        Jam acara di pengaturan: <strong>{data.event.when}</strong>. Selesai harus 13.00.
+      </li>
+      <li>Panitia sudah memilih satu desain dan menyetujui teksnya.</li>
+    </ul>
+  );
+  const queueButton = (wave: "pilot" | "member" | "non_member" | "missing", label: string, n: number, extraText: string) => (
+    <ActionButton
+      intent="queue"
+      label={label}
+      icon={UserGroupIcon}
+      tone={wave === "missing" ? "neutral" : "primary"}
+      disabled={!approved || n === 0}
+      extra={{ wave }}
+      confirm={{
+        title: label,
+        description: (
+          <>
+            {extraText}
+            {wave === "missing" ? null : gate}
+          </>
+        ),
+        confirmLabel: "Masukkan ke antrean",
+        tone: "info",
+        icon: PaperAirplaneIcon,
+      }}
+    />
+  );
+  const row = (title: string, s: typeof member) => (
+    <div>
+      <h3 className="mb-2 text-sm font-semibold text-slate-900">{title}</h3>
+      <StatGroup>
+        <Stat label="Pendaftaran" value={s.registrations} sub={`${s.tickets} QR`} />
+        <Stat
+          label="Terkirim"
+          value={s.sent}
+          sub={s.delivered || s.bounced ? `${s.delivered} sampai di server penerima${s.bounced ? ` · ${s.bounced} bounce/spam` : ""}` : undefined}
+        />
+        <Stat label="Antrean" value={s.pending} sub={s.notQueued ? `${s.notQueued} belum diantrekan` : undefined} />
+        <Stat label="Gagal / dilewati" value={`${s.failed} / ${s.skipped}`} />
+      </StatGroup>
+    </div>
+  );
+  return (
+    <Panel
+      title="Kirim ke peserta"
+      icon={PaperAirplaneIcon}
+      actions={<span className={`rounded px-2 py-0.5 text-xs font-medium ${status.className}`}>{status.label}</span>}
+    >
+      <Callout tone="warning" icon={ExclamationTriangleIcon} title="Sebelum mengirim ke peserta" className="mb-5">
+        {gate}
+      </Callout>
+      <div className="space-y-5">
+        {row("Anggota", member)}
+        {row("Non-anggota", nonMember)}
+      </div>
+      <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+        {queueButton("pilot", `Pilot: ${data.pilotSize} anggota`, member.notQueued, `${data.pilotSize} pendaftaran anggota pertama masuk antrean. Periksa hasilnya (dasbor Resend, balasan) sebelum gelombang berikutnya.`)}
+        {queueButton("member", `Antrekan semua anggota (${member.notQueued})`, member.notQueued, `${member.notQueued} pendaftaran anggota masuk antrean.`)}
+        {queueButton("non_member", `Antrekan semua non-anggota (${nonMember.notQueued})`, nonMember.notQueued, `${nonMember.notQueued} pendaftaran non-anggota masuk antrean.`)}
+        {queueButton(
+          "missing",
+          "Antrekan yang belum menerima",
+          1,
+          "Pendaftaran yang belum pernah diantrekan, dan email terkirim yang belum memuat semua QR terbaru (peserta ditambah setelahnya), masuk antrean.",
+        )}
+      </div>
+      <div className="mt-5 grid gap-4 border-t border-slate-100 pt-4 lg:grid-cols-[1fr_auto]">
+        <SendLoop enabled={approved && campaign.status === "sending"} remaining={remaining} />
+        <div className="flex flex-wrap items-start gap-2">
+          {campaign.status === "paused" ? (
+            <ActionButton intent="resume" label="Lanjutkan" icon={PlayIcon} tone="success" disabled={!approved} />
+          ) : (
+            <ActionButton intent="pause" label="Jeda semua pengiriman" icon={PauseIcon} tone="neutral" disabled={campaign.status !== "sending"} />
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function ProblemsPanel({ problems }: { problems: Route.ComponentProps["loaderData"]["overview"]["problems"] }) {
+  if (!problems.length) return null;
+  return (
+    <Panel
+      title={`Perlu diperiksa (${problems.length})`}
+      icon={ExclamationTriangleIcon}
+      actions={<ActionButton intent="retry-failed" label="Coba lagi yang gagal" icon={ArrowPathIcon} tone="neutral" />}
+      flush
+    >
+      <ul className="divide-y divide-slate-100 text-sm">
+        {problems.map((p) => (
+          <li key={p.registration_id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-2.5 sm:px-5">
+            <Link to={`/admin/registrations/${p.registration_id}`} className="font-medium text-brand hover:text-brand-dark">
+              {p.registrant_name ?? "(dihapus)"}
+            </Link>
+            <span className={`text-xs ${p.status === "failed" || p.status === "sent" ? "text-red-600" : "text-slate-500"}`}>
+              {p.status === "sent"
+                ? `${p.delivery_status === "complained" ? "ditandai spam" : "bounce"}: ${p.delivery_detail ?? ""} · hubungi pendaftar lewat WhatsApp / alamat lain`
+                : p.status === "failed"
+                  ? `gagal (${p.attempts}x): ${p.last_error}`
+                  : p.status === "pending"
+                    ? `macet setelah ${p.attempts} percobaan (pengirim terhenti di tengah jalan)`
+                    : `dilewati: ${p.last_error}`}{" "}
+              · {formatDateTime(p.delivery_at ?? p.updated_at)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
+export default function EmailReminder({ loaderData }: Route.ComponentProps) {
+  const { overview, versions, mode, event } = loaderData;
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Email ke semua peserta"
+        title="Email pengingat akhir"
+        description={
+          <>
+            Pengingat terakhir sebelum acara ({event.when}) dengan informasi lengkap, QR Code setiap peserta, kalender (.ics), poster dan peta alur.
+            Urutan: tes ke panitia → setujui satu desain → pilot → anggota → non-anggota. Mode email: <strong>{mode.live}</strong>.
+          </>
+        }
+      />
+      <PreviewPanel versions={versions} />
+      <TestPanel recipients={overview.campaign.test_recipients} tests={overview.tests} mode={mode} />
+      <ApprovePanel campaign={overview.campaign} versions={versions} />
+      <SendPanel data={loaderData} />
+      <ProblemsPanel problems={overview.problems} />
+    </div>
+  );
+}
