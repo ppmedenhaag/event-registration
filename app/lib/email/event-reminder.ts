@@ -171,8 +171,18 @@ const smallNote = (html: string, margin = "0 0 14px 0") =>
   `<p style="margin:${margin};${text("", 12, 19, "#64748B")}">${html}</p>`;
 
 /** Inline colour swatch for a wristband. */
+/** Inline colour square, centred on the text line (used inside a sentence, e.g. on the QR cards). */
 const swatch = (w: Wristband) =>
-  `<span style="display:inline-block;width:12px;height:12px;line-height:12px;font-size:1px;background-color:${w.color};border:1px solid rgba(15,23,42,0.15);vertical-align:-1px;margin-right:6px;">&nbsp;</span>`;
+  `<span style="display:inline-block;width:12px;height:12px;line-height:12px;font-size:1px;background-color:${w.color};border:1px solid rgba(15,23,42,0.15);vertical-align:middle;margin:-2px 6px 0 0;">&nbsp;</span>`;
+
+/**
+ * Colour square in its own table cell, centred on the FIRST line of the text next to it (stays aligned when the
+ * text wraps on a narrow phone). Table cell + fixed padding renders the same in every client, unlike inline alignment.
+ */
+const swatchRow = (w: Wristband, html: string, size = 14, line = 22) =>
+  `<tr><td width="20" valign="top" style="padding:${6 + (line - 12) / 2}px 0 0 0;font-size:0;line-height:0;">` +
+  `<div style="width:12px;height:12px;font-size:1px;line-height:1px;background-color:${w.color};border:1px solid rgba(15,23,42,0.15);">&nbsp;</div></td>` +
+  `<td valign="top" style="padding:6px 0 0 0;${text("", size, line, "#334155")}">${html}</td></tr>`;
 
 const wristbandLine = (w: Wristband) => `${swatch(w)}<strong style="color:${INK};">Gelang ${escapeHtml(w.name)}</strong>`;
 
@@ -253,9 +263,10 @@ function timePlaceVisual(c: Ctx) {
       "margin:0 0 14px 0;",
     ) +
     table(
-      timeRow(c.opens, "Registrasi dibuka") + timeRow(REMINDER.programmeStart, "Acara dimulai") + timeRow(c.ends, "Acara selesai (CET)", true),
-      "margin:0 0 16px 0;",
-    );
+      timeRow(c.opens, "Registrasi dibuka") + timeRow(REMINDER.programmeStart, "Acara dimulai") + timeRow(c.ends, "Acara selesai", true),
+      "margin:0 0 4px 0;",
+    ) +
+    smallNote("Semua waktu dalam waktu Belanda (CET).", "0 0 16px 0");
   const venue = c.place
     ? `<p style="margin:0;${text("", 12, 18, "#64748B")}">Lokasi</p>` +
       `<p style="margin:0;${text("", 16, 24, INK, "font-weight:700;")}">${escapeHtml(a.event.location_name ?? "")}</p>` +
@@ -301,12 +312,7 @@ function wristbandItems(c: Ctx) {
   return (
     `${r(ck.wristbandIntro, c.vars)}` +
     table(
-      bands
-        .map(
-          (w) =>
-            `<tr><td style="padding:6px 0 0 0;${text("", 14, 22, "#334155")}">${swatch(w)}<strong style="color:${INK};">${escapeHtml(w.name)}</strong> untuk ${escapeHtml(w.who)}</td></tr>`,
-        )
-        .join(""),
+      bands.map((w) => swatchRow(w, `<strong style="color:${INK};">${escapeHtml(w.name)}</strong> untuk ${escapeHtml(w.who)}`)).join(""),
       "margin:2px 0 6px 0;",
     ) +
     `<span style="display:block;${text("", 14, 22, "#334155")}">${r(ck.wristbandRule, c.vars)}</span>`
@@ -396,7 +402,7 @@ function qrCards(c: Ctx, style: "visual" | "list") {
           `<p style="margin:0 0 2px 0;${text("", 11, 16, BRAND, "font-weight:700;letter-spacing:1.6px;text-transform:uppercase;")}">Peserta ${i + 1} dari ${n}</p>` +
           `<p style="margin:0 0 4px 0;${text("", 17, 24, INK, "font-weight:700;")}">${escapeHtml(p.name)}</p>` +
           `<p style="margin:0 0 12px 0;${text("", 13, 20, MUTED)}">${escapeHtml(AGE_LABEL[p.ageGroup] ?? p.ageGroup)}${band ? ` &middot; ${wristbandLine(band)}` : ""}</p>` +
-          `<img src="cid:${escapeHtml(p.cid)}" width="200" height="200" alt="QR Code peserta ${i + 1}" style="display:block;width:200px;height:200px;border:1px solid ${LINE};">` +
+          `<img src="cid:${escapeHtml(p.cid)}" width="200" height="200" alt="Kode QR peserta ${i + 1}" style="display:block;width:200px;height:200px;border:1px solid ${LINE};">` +
           `</td></tr>`,
         `margin:0 0 14px 0;border:1px solid ${LINE};`,
       );
@@ -428,7 +434,7 @@ function ticketCards(c: Ctx) {
           `<tr><td align="center" class="qr" style="padding:16px 16px 18px 16px;">` +
           `<p style="margin:0 0 2px 0;${text("", 18, 26, INK, "font-weight:700;")}">${escapeHtml(p.name)}</p>` +
           `<p style="margin:0 0 14px 0;${text("", 13, 20, MUTED)}">${escapeHtml(AGE_LABEL[p.ageGroup] ?? p.ageGroup)}${band ? ` &middot; ${wristbandLine(band)}` : ""}</p>` +
-          `<img src="cid:${escapeHtml(p.cid)}" width="200" height="200" alt="QR Code peserta ${i + 1}" style="display:block;width:200px;height:200px;margin:0 auto;border:1px solid ${LINE};">` +
+          `<img src="cid:${escapeHtml(p.cid)}" width="200" height="200" alt="Kode QR peserta ${i + 1}" style="display:block;width:200px;height:200px;margin:0 auto;border:1px solid ${LINE};">` +
           `<p style="margin:10px 0 0 0;${text("", 12, 18, "#64748B")}">Tunjukkan di meja registrasi</p>` +
           `</td></tr>`,
         `margin:0 0 16px 0;border:1px solid ${BLUE_LINE};`,
@@ -497,7 +503,7 @@ function designA(c: Ctx) {
 }
 
 function designB(c: Ctx) {
-  const toQr = smallNote("QR Code untuk setiap peserta ada di bagian bawah email ini.", "0 0 8px 0");
+  const toQr = smallNote("Kode QR untuk setiap peserta ada di bagian bawah email ini.", "0 0 8px 0");
   const cal = c.a.calendar
     ? heading("Simpan di Kalender") +
       twoButtons(["+ Google Kalender", c.a.calendar.google], ["+ Outlook.com", c.a.calendar.outlook]) +
@@ -589,7 +595,7 @@ function designC(c: Ctx) {
 
 export function reminderSubject(event: ReminderEvent) {
   const who = shortName(event.speaker);
-  return `Pengingat: Kajian${who ? ` bersama ${who}` : ""} – ${weekday(event.starts_at)}, ${dayMonthYear(event.starts_at)} (Informasi Penting & QR Code)`;
+  return `Pengingat: Kajian${who ? ` bersama ${who}` : ""} – ${weekday(event.starts_at)}, ${dayMonthYear(event.starts_at)} (Informasi Penting & Kode QR)`;
 }
 
 export function eventReminderEmail(a: ReminderArgs): { subject: string; html: string; text: string } {
@@ -625,7 +631,7 @@ export function eventReminderEmail(a: ReminderArgs): { subject: string; html: st
     label: "Pengingat Acara",
     eyebrow: "Informasi penting",
     title: `Kajian dr. Aisah Dahlan`,
-    preheader: `Waktu, lokasi, ${MAP_TEXT ? "peta, " : ""}susunan acara dan QR Code untuk ${a.participants.length} peserta.`,
+    preheader: `Waktu, lokasi, ${MAP_TEXT ? "peta, " : ""}susunan acara dan kode QR untuk ${a.participants.length} peserta.`,
     body,
     origin: a.origin,
     contact: a.contact,
@@ -676,8 +682,8 @@ function plainText(c: Ctx): string {
   }
   h("Susunan Acara");
   for (const s of REMINDER.schedule) L.push(`${s.time}: ${s.items.map((x) => t(x, vars)).join("; ")}`);
-  h("QR Code Peserta");
-  L.push("QR Code setiap peserta ada di versi HTML email ini:");
+  h("Kode QR Peserta");
+  L.push("Kode QR setiap peserta ada di versi HTML email ini:");
   a.participants.forEach((p, i) => {
     const band = wristbandFor(p.ageGroup);
     L.push(`${i + 1}. ${p.name} (${AGE_LABEL[p.ageGroup] ?? p.ageGroup}${band ? `, gelang ${band.name}` : ""})`);

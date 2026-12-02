@@ -27,7 +27,7 @@ export interface Wristband {
 
 /** Committee rule (2 Dec): oranye = anak (5 – <12, the registration form's group), biru = remaja + dewasa; balita: nothing said. */
 export const WRISTBANDS: Record<"oranye" | "biru", Wristband> = {
-  oranye: { name: "oranye", color: "#F97316", who: "anak (5 – <12 tahun)" },
+  oranye: { name: "oranye", color: "#F97316", who: "anak (5–11 tahun)" },
   biru: { name: "biru", color: "#2563EB", who: "remaja dan dewasa (12 tahun ke atas)" },
 };
 
@@ -52,7 +52,7 @@ export const REMINDER = {
     title: "Persiapkan sebelum berangkat",
     /** {n} = number of QR codes in this email. */
     items: [
-      "**QR Code** untuk {n} peserta (ada di email ini)",
+      "**Kode QR** untuk {n} peserta (ada di email ini)",
       "**Berwudhu dari rumah**, tempat wudhu terbatas",
       "Datang mulai **{opens}**, acara dimulai pukul **{start}**",
     ],
@@ -72,7 +72,7 @@ export const REMINDER = {
   checkin: {
     steps: [
       "Ikuti arahan petugas keamanan dengan tertib.",
-      "Menuju meja registrasi dan tunjukkan kode QR. **Satu kode QR berlaku untuk satu peserta.**",
+      "Datang ke meja registrasi dan tunjukkan kode QR. **Satu kode QR berlaku untuk satu peserta.**",
       "Setelah kode QR berhasil diverifikasi, peserta mendapatkan:",
     ],
     wristbandIntro: "**Gelang akses**, sesuai kelompok usia saat pendaftaran:",
@@ -105,14 +105,14 @@ export const REMINDER = {
     {
       group: "during",
       lead: "Anak menjadi tanggung jawab orang tua.",
-      text: "Mohon mengondisikan anak saat memasuki masjid, selama kajian berlangsung, dan saat shalat berjamaah.",
+      text: "Mohon menjaga ketertiban anak saat memasuki masjid, selama kajian berlangsung, dan saat shalat berjamaah.",
     },
     {
       group: "before",
       lead: "Ruang balita (kapasitas terbatas)",
       text: "tersedia bagi orang tua yang datang bersama balita. Mohon siapkan sendiri kebutuhan balita (misalnya makanan, minuman, snack, popok).",
     },
-    { group: "during", lead: "Snack disediakan,", text: "makan siang tidak disediakan." },
+    { group: "during", lead: "Snack disediakan,", text: "tetapi tidak termasuk makan siang." },
     {
       group: "during",
       lead: "Barang pribadi",
@@ -124,7 +124,7 @@ export const REMINDER = {
       text: "tersedia bagi sesepuh dan jamaah yang memerlukan kursi atau tidak dapat duduk di lantai. Mohon menghubungi panitia saat memasuki masjid.",
     },
     { group: "before", lead: "Berwudhu dari rumah", text: "dan jaga wudhu sebisa mungkin, karena tempat wudhu terbatas." },
-    { group: "during", lead: "Ponsel dalam mode senyap atau getar", text: "selama acara berlangsung." },
+    { group: "during", lead: "Atur ponsel ke mode senyap atau getar", text: "selama acara berlangsung." },
     { group: "during", lead: "Jaga kebersihan dan ketertiban", text: "selama dan setelah acara." },
   ] as { group: "before" | "during"; lead: string; text: string }[],
 
@@ -135,7 +135,7 @@ export const REMINDER = {
   media: {
     title: "Dokumentasi & Siaran Langsung",
     lead: "Acara ini didokumentasikan (foto/video) dan disiarkan langsung (*live streaming*).",
-    text: "Dokumentasi dapat dipublikasikan di kanal PPME Den Haag. Bila Anda atau peserta yang Anda daftarkan (termasuk anak-anak) tidak ingin tampil, mohon beri tahu panitia di lokasi atau melalui {contact}.",
+    text: "Dokumentasi dapat dipublikasikan di kanal PPME Den Haag. Bila Bapak/Ibu atau peserta lain yang didaftarkan (termasuk anak-anak) tidak ingin tampil, mohon beri tahu panitia di lokasi atau melalui {contact}.",
     /** Question used by design C. */
     question: "Apakah acara ini direkam atau disiarkan?",
   },
@@ -159,9 +159,9 @@ export const REMINDER = {
   ],
 
   qr: {
-    title: "QR Code Peserta",
-    intro: "Tunjukkan QR Code masing-masing peserta di meja registrasi:",
-    tip: "Simpan email ini, atau simpan tangkapan layar / cetakan QR Code. QR Code hanya berisi kode tiket acak, bukan data pribadi.",
+    title: "Kode QR Peserta",
+    intro: "Tunjukkan kode QR masing-masing peserta di meja registrasi:",
+    tip: "Simpan email ini, atau simpan tangkapan layar / cetakan kode QR. Kode QR hanya berisi kode tiket acak, bukan data pribadi.",
   },
 
   /** {contact} = EMAIL_REPLY_TO (event@ppmedenhaag.nl). */
