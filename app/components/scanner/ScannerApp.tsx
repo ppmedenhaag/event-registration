@@ -195,7 +195,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
       return;
     }
     const result = res.data.result;
-    feedback(result.verdict === "green" ? "ok" : result.verdict === "amber" ? "warn" : "bad", sound);
+    feedback(result.verdict === "green" || result.soft ? "ok" : result.verdict === "amber" ? "warn" : "bad", sound);
     lastEscalationRef.current = { participantId: result.person?.id ?? null, reason: result.reason };
     verdictRequest.current = { code, id: newRequestId() };
     setView({ kind: "verdict", code, result });
@@ -228,9 +228,15 @@ export function ScannerApp({ scanner, contacts }: Props) {
     });
     setBusy(false);
     if (!res.ok) {
+      // Shown on the verdict screen itself: the scanner must know the tap did not land. Tapping again is safe (same request id).
       handleApiFailure(res.kind);
+      if (res.kind !== "session") {
+        feedback("bad", sound);
+        setError(T("admitNotSaved"));
+      }
       return;
     }
+    setError(null);
     const items = res.data.items;
     const admitted = items.filter((i) => i.status === "admitted");
     if (admitted.length === items.length) {
@@ -342,8 +348,14 @@ export function ScannerApp({ scanner, contacts }: Props) {
           busy={busy}
           onAdmit={admit}
           onDeny={deny}
-          onClose={() => setView({ kind: "scanning" })}
+          onClose={() => {
+            setError(null);
+            setView({ kind: "scanning" });
+          }}
           onHelp={() => setHelpOpen(true)}
+          error={error}
+          offline={!online}
+          onDismissError={() => setError(null)}
         />
         <HelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} contacts={contacts} onEscalate={escalate} />
       </>

@@ -97,7 +97,7 @@ const id = {
   vAmber: "Tahan dulu",
   vRed: "Tidak dapat masuk",
   personAge: "Peserta",
-  softTitle: "Baru saja di-scan",
+  softTitle: "Sudah Anda izinkan masuk",
   group: "Rombongan",
   groupCount: "{inside} dari {total} sudah masuk",
   stateInside: "Sudah masuk",
@@ -123,7 +123,7 @@ const id = {
   firstBy: "oleh {by}",
   minutesAgo: "{n} menit lalu",
   secondsAgo: "{n} detik lalu",
-  soft: "Orang ini baru saja Anda scan. Tidak perlu scan lagi.",
+  soft: "Orang ini sudah Anda izinkan masuk beberapa saat lalu (bisa bersama rombongannya). Tidak perlu scan lagi dan tidak perlu gelang lagi.",
   raceLost: "Orang ini sudah check-in beberapa saat lalu oleh petugas lain.",
 
   // ---- reasons: title and what to do
@@ -174,6 +174,7 @@ const id = {
   errRate: "Terlalu banyak scan bermasalah dalam waktu singkat. Tunggu satu menit atau hubungi ketua tim.",
   errBadQr: "Bukan QR tiket PPME. Scan QR dari email tiket peserta.",
   errGeneric: "Terjadi kesalahan. Coba lagi.",
+  admitNotSaved: "Belum tersimpan. Periksa koneksi, lalu ketuk Izinkan masuk sekali lagi (aman, tidak tercatat dua kali).",
 
   // ---- menu
   mSelftest: "Uji perangkat",
@@ -432,7 +433,7 @@ const nl: Record<TextKey, string> = {
   vAmber: "Even wachten",
   vRed: "Geen toegang",
   personAge: "Deelnemer",
-  softTitle: "Zojuist gescand",
+  softTitle: "Al door u binnengelaten",
   group: "Gezelschap",
   groupCount: "{inside} van {total} binnen",
   stateInside: "Al binnen",
@@ -458,7 +459,7 @@ const nl: Record<TextKey, string> = {
   firstBy: "door {by}",
   minutesAgo: "{n} minuten geleden",
   secondsAgo: "{n} seconden geleden",
-  soft: "U heeft deze persoon net gescand. Opnieuw scannen is niet nodig.",
+  soft: "U heeft deze persoon zojuist binnengelaten (mogelijk samen met het gezelschap). Opnieuw scannen en een nieuw polsbandje zijn niet nodig.",
   raceLost: "Deze persoon is zojuist al ingecheckt door een andere medewerker.",
 
   r_unknown_code: "Onbekende code",
@@ -506,6 +507,7 @@ const nl: Record<TextKey, string> = {
   errRate: "Te veel problematische scans in korte tijd. Wacht een minuut of neem contact op met de teamleider.",
   errBadQr: "Dit is geen PPME-ticket. Scan de QR-code uit de ticketmail van de deelnemer.",
   errGeneric: "Er is iets misgegaan. Probeer het opnieuw.",
+  admitNotSaved: "Nog niet opgeslagen. Controleer de verbinding en tik nog een keer op Toegang verlenen (veilig, wordt niet dubbel geteld).",
 
   mSelftest: "Apparaattest",
   mPractice: "Oefenmodus",

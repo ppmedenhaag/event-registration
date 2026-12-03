@@ -1,5 +1,5 @@
 // Browser-side helpers of the check-in app (no server imports, safe in the client bundle).
-export const SCANNER_APP_VERSION = "1.0.0";
+export const SCANNER_APP_VERSION = "1.1.0";
 
 export type ApiResult<T> =
   | { ok: true; data: T }
