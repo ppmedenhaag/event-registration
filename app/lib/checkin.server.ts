@@ -1,4 +1,5 @@
 import { auditStatement, type EventRow } from "./db.server";
+import { EMAIL_ISSUE_SQL, REMINDER_CAMPAIGN, emailIssueBinds } from "./delivery-text";
 import { TICKET_TOKEN_PATTERN } from "./ids";
 
 /**
@@ -715,6 +716,8 @@ export async function checkinStats(db: D1Database, eventId: number): Promise<Che
 // ---------------------------------------------------------------- invited guests (no QR, found by name)
 
 export interface ScannerGuestGroup {
+  /** guest = invited guest (org = organisation); no_qr = registrant whose reminder email did not arrive (org = registrant). */
+  kind: "guest" | "no_qr";
   org: string;
   members: { id: string; name: string; ageGroup: AgeGroup; insideAt: string | null }[];
 }
@@ -738,7 +741,7 @@ export async function listGuestsForScanner(db: D1Database, eventId: number): Pro
   for (const r of results) {
     let g = groups.get(r.reg);
     if (!g) {
-      g = { org: r.org, members: [] };
+      g = { kind: "guest", org: r.org, members: [] };
       groups.set(r.reg, g);
     }
     g.members.push({ id: r.id, name: r.full_name, ageGroup: r.age_group, insideAt: r.checked_in_at });
@@ -823,6 +826,59 @@ export async function lookupGuest(
     };
   }
   return { verdict: "green", reason: null, overridable: false, gate, guest, person, group, ...counts };
+}
+
+// ---------------------------------------------------------------- registrants without the reminder email (found by name)
+
+/** Participants with a valid ticket whose registration's reminder email did not (verifiably) arrive (EMAIL_ISSUE_SQL). */
+const NO_QR_FROM = `FROM email_campaign_deliveries d
+  JOIN registrations r ON r.id = d.registration_id
+  JOIN participants p ON p.registration_id = r.id
+  WHERE d.campaign_id = ? AND r.event_id = ? AND r.source = 'online' AND r.status = 'accepted'
+    AND p.status = 'accepted' AND p.qr_token IS NOT NULL AND ${EMAIL_ISSUE_SQL}`;
+
+/**
+ * Registrants whose reminder email bounced, was delayed, failed or never got a delivery report: they may arrive without
+ * their QR code, so the scanner app lists them by FULL name next to the invited guests (user ruling 3 Dec 2026, a
+ * handful of people). Registrant name as the group, no email/phone; tapping one runs the normal ticket rules.
+ */
+export async function listNoQrForScanner(db: D1Database, eventId: number, now = new Date()): Promise<ScannerGuestGroup[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.id AS reg, r.registrant_name AS org, p.id, p.full_name, p.age_group, p.checked_in_at ${NO_QR_FROM}
+       ORDER BY r.registrant_name COLLATE NOCASE, r.created_at, p.position`,
+    )
+    .bind(REMINDER_CAMPAIGN, eventId, ...emailIssueBinds(now))
+    .all<{ reg: string; org: string; id: string; full_name: string; age_group: AgeGroup; checked_in_at: string | null }>();
+  const groups = new Map<string, ScannerGuestGroup>();
+  for (const r of results) {
+    let g = groups.get(r.reg);
+    if (!g) {
+      g = { kind: "no_qr", org: r.org, members: [] };
+      groups.set(r.reg, g);
+    }
+    g.members.push({ id: r.id, name: r.full_name, ageGroup: r.age_group, insideAt: r.checked_in_at });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * A name tapped in the scanner's name list: an invited guest (lookupGuest) or a registrant from listNoQrForScanner,
+ * whose ticket then goes through exactly the same rules as a scanned QR (lookupTicket). Anyone else = unknown.
+ */
+export async function lookupByName(
+  db: D1Database,
+  event: EventRow,
+  scanner: ScannerIdentity,
+  participantId: string,
+  now = new Date(),
+): Promise<LookupOutcome> {
+  const online = await db
+    .prepare(`SELECT p.qr_token ${NO_QR_FROM} AND p.id = ?`)
+    .bind(REMINDER_CAMPAIGN, event.id, ...emailIssueBinds(now), participantId)
+    .first<{ qr_token: string }>();
+  if (online) return lookupTicket(db, event, scanner, online.qr_token, now);
+  return lookupGuest(db, event, scanner, participantId, now);
 }
 
 // ---------------------------------------------------------------- retention (anonymise after the event)

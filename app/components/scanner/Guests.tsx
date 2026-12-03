@@ -111,12 +111,18 @@ export function GuestList({
           <Callout tone="warning">{T("guestsNoMatch")}</Callout>
         ) : null}
 
-        <div className="space-y-6">
-          {shown.map((g) => {
-            return (
+        {(["no_qr", "guest"] as const).map((kind) => {
+          const part = shown.filter((g) => g.kind === kind);
+          if (part.length === 0) return null;
+          return (
+            <div key={kind} className="space-y-6">
+              <h2 className={`-mb-3 text-xs font-semibold tracking-wide uppercase ${kind === "no_qr" ? "text-amber-700" : "text-slate-500"}`}>
+                {T(kind === "no_qr" ? "noQrSection" : "guestSection")}
+              </h2>
+              {part.map((g) => (
               <section key={g.members[0].id}>
                 <div className="flex items-baseline justify-between gap-3 border-b border-slate-300 pb-1.5">
-                  <h2 className="min-w-0 truncate text-sm font-semibold tracking-wide text-brand-dark uppercase">{g.org}</h2>
+                  <h3 className="min-w-0 truncate text-sm font-semibold tracking-wide text-brand-dark uppercase">{g.org}</h3>
                   <span className="shrink-0 text-xs text-slate-500 tabular-nums">
                     {g.inside}/{g.total}
                   </span>
@@ -148,9 +154,10 @@ export function GuestList({
                   ))}
                 </ul>
               </section>
-            );
-          })}
-        </div>
+              ))}
+            </div>
+          );
+        })}
       </div>
     </ScreenFrame>
   );

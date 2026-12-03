@@ -7,7 +7,7 @@
 // the images are attached for local test sends).
 
 import { EVENT_TZ, formatHijriDate, formatTime } from "../format";
-import { REMINDER, plain, rich, wristbandFor, type Wristband } from "./event-reminder-content";
+import { GUEST, REMINDER, plain, rich, wristbandFor, type Wristband } from "./event-reminder-content";
 import { locationText } from "./calendar";
 import { BRAND, BRAND_DARK, FONT, emailShell, escapeHtml, heading, para } from "./layout";
 import { infaqSection } from "./templates";
@@ -306,11 +306,11 @@ function transport(c: Ctx, style: "visual" | "list") {
   return style === "visual" ? sectionTitle("Transportasi & Parkir") + dots(items, 15, 24) : heading("Transportasi dan Parkir") + dots(items, 15, 24);
 }
 
-function wristbandItems(c: Ctx) {
+function wristbandItems(c: Ctx, intro: string = REMINDER.checkin.wristbandIntro) {
   const ck = REMINDER.checkin;
   const bands = [wristbandFor("anak")!, wristbandFor("dewasa")!];
   return (
-    `${r(ck.wristbandIntro, c.vars)}` +
+    `${r(intro, c.vars)}` +
     table(
       bands.map((w) => swatchRow(w, `<strong style="color:${INK};">${escapeHtml(w.name)}</strong> untuk ${escapeHtml(w.who)}`)).join(""),
       "margin:2px 0 6px 0;",
@@ -319,10 +319,15 @@ function wristbandItems(c: Ctx) {
   );
 }
 
-function checkinSection(c: Ctx, style: "visual" | "list") {
-  const ck = REMINDER.checkin;
+function checkinSection(
+  c: Ctx,
+  style: "visual" | "list",
+  stepTexts: readonly string[] = REMINDER.checkin.steps,
+  wristbandIntro: string = REMINDER.checkin.wristbandIntro,
+) {
+  const ck = { ...REMINDER.checkin, steps: stepTexts };
   const received = dots([
-    wristbandItems(c),
+    wristbandItems(c, wristbandIntro),
     r(ck.coupon, c.vars),
     `${r(ck.shoes, c.vars)}<br>&ndash; ${r(ck.shoesWomen, c.vars)}<br>&ndash; ${r(ck.shoesMen, c.vars)}`,
   ]);
@@ -354,18 +359,20 @@ function mapSection(c: Ctx, style: "visual" | "list") {
 const ruleHtml = (rule: { lead: string; text: string }, vars: Vars) =>
   `<strong style="color:${INK};">${r(rule.lead, vars)}</strong> ${r(rule.text, vars)}`;
 
-function rulesSection(c: Ctx, style: "grouped" | "numbered") {
+type Rule = { group: "before" | "during"; lead: string; text: string };
+
+function rulesSection(c: Ctx, style: "grouped" | "numbered", rules: readonly Rule[] = REMINDER.rules) {
   if (style === "numbered") {
     return (
       heading("Tata Tertib Peserta") +
-      `<ol style="margin:0 0 14px 0;padding:0 0 0 22px;${text("", 15, 24)}">${REMINDER.rules
+      `<ol style="margin:0 0 14px 0;padding:0 0 0 22px;${text("", 15, 24)}">${rules
         .map((x) => `<li style="margin:0 0 8px 0;">${ruleHtml(x, c.vars)}</li>`)
         .join("")}</ol>`
     );
   }
   const group = (label: string, g: "before" | "during") =>
     `<p style="margin:6px 0 8px 0;${text("", 14, 20, INK, "font-weight:700;")}">${escapeHtml(label)}</p>` +
-    dots(REMINDER.rules.filter((x) => x.group === g).map((x) => ruleHtml(x, c.vars)), 14, 22);
+    dots(rules.filter((x) => x.group === g).map((x) => ruleHtml(x, c.vars)), 14, 22);
   return sectionTitle("Tata Tertib") + group("Sebelum datang", "before") + `<div style="height:8px;line-height:8px;font-size:8px;">&nbsp;</div>` + group("Selama acara", "during");
 }
 
@@ -451,16 +458,16 @@ const qa = (q: string, answerHtml: string) =>
       `<div style="${text("", 15, 24)}">${answerHtml}</div></td></tr>`,
   );
 
-function closing(c: Ctx) {
+function closing(c: Ctx, template: string = REMINDER.closing) {
   const mail = `<a href="mailto:${escapeHtml(c.a.contact)}" style="color:${BRAND};font-weight:700;">${escapeHtml(c.a.contact)}</a>`;
-  return para(rich(REMINDER.closing).replace("{contact}", mail), "24px 0 0 0");
+  return para(rich(template).replace("{contact}", mail), "24px 0 0 0");
 }
 
 /** Documentation + live stream notice: highlighted box (A), plain section (B). Design C asks it as a question. */
-function mediaSection(c: Ctx, style: "visual" | "list") {
+function mediaSection(c: Ctx, style: "visual" | "list", textOverride?: string) {
   const m = MEDIA_TEXT;
   if (!m) return "";
-  const body = `<strong style="color:${INK};">${r(m.lead, c.vars)}</strong> ${r(m.text, c.vars)}`;
+  const body = `<strong style="color:${INK};">${r(m.lead, c.vars)}</strong> ${r(textOverride ?? m.text, c.vars)}`;
   if (style === "list") return heading(m.title) + para(body);
   return table(
     `<tr><td style="padding:14px 16px;">` +
@@ -689,5 +696,144 @@ function plainText(c: Ctx): string {
     L.push(`${i + 1}. ${p.name} (${AGE_LABEL[p.ageGroup] ?? p.ageGroup}${band ? `, gelang ${band.name}` : ""})`);
   });
   L.push("", t(REMINDER.closing, vars), "", "Wassalamu'alaikum warahmatullahi wabarakatuh,", "Panitia Kajian PPME Den Haag");
+  return L.join("\n");
+}
+
+// ------------------------------------------------------------------------------------------------ invited guests
+
+export interface GuestEmailArgs {
+  event: ReminderEvent;
+  calendar?: { google: string; outlook: string };
+  contact: string;
+  origin?: string;
+  images: ReminderImages;
+}
+
+/** Light-blue note for the organisation's representative (forward to the group, name changes to the panitia). */
+function forwardBox(c: Ctx) {
+  return table(
+    `<tr><td style="padding:14px 16px;">` +
+      `<p style="margin:0 0 6px 0;${text("", 11, 16, BRAND_DARK, "font-weight:700;letter-spacing:1.4px;text-transform:uppercase;")}">${escapeHtml(GUEST.forward.title)}</p>` +
+      GUEST.forward.paragraphs
+        .map(
+          (p, i, all) =>
+            `<p style="margin:0 0 ${i === all.length - 1 ? 0 : 10}px 0;${text("", 14, 22, "#1E3A5F")}">${r(p, c.vars)}</p>`,
+        )
+        .join("") +
+      `</td></tr>`,
+    `margin:16px 0 8px 0;background-color:${BLUE_BG};border-left:3px solid ${BRAND};`,
+  );
+}
+
+/** Tata tertib for guests: the QR rule is replaced by the "say your name and organisation" rule. */
+const guestRules = (): Rule[] => {
+  const rules: Rule[] = [];
+  for (const rule of REMINDER.rules) {
+    if (rule.onlyWithQr) rules.push(GUEST.nameRule);
+    else rules.push(rule);
+  }
+  return rules;
+};
+
+function guestCtx(a: GuestEmailArgs): Ctx {
+  const opens = formatTime(a.event.starts_at);
+  return {
+    a: { variant: "a", event: a.event, registrantName: "", participants: [], calendar: a.calendar, contact: a.contact, origin: a.origin, images: a.images },
+    vars: {
+      name: "",
+      speaker: a.event.speaker ?? "",
+      speakerShort: shortName(a.event.speaker),
+      opens,
+      start: REMINDER.programmeStart,
+      contact: a.contact,
+    },
+    opens,
+    ends: formatTime(a.event.ends_at),
+    dateLong: dayMonthYear(a.event.starts_at),
+    hijri: formatHijriDate(a.event.starts_at),
+    place: locationText(a.event),
+  };
+}
+
+export const guestSubject = (event: ReminderEvent) =>
+  `${fillText(plain(GUEST.subject), { speakerShort: shortName(event.speaker) })} – ${weekday(event.starts_at)}, ${dayMonthYear(event.starts_at)}`;
+
+/**
+ * Generic email for invited guests (tamu undangan / VIP): same look as design A, but no name, no personal data and
+ * no QR code; guests give their name and organisation at the desk. Sent only to a few panitia, who forward it.
+ */
+export function guestInvitationEmail(a: GuestEmailArgs): { subject: string; html: string; text: string } {
+  const c = guestCtx(a);
+  const { vars } = c;
+  const body =
+    para(r(GUEST.greeting, vars), "0 0 12px 0") +
+    para(r(GUEST.intro, vars)) +
+    (a.event.theme ? quote(`“${escapeHtml(a.event.theme)}”`) : "") +
+    para(r(GUEST.introAfter, vars)) +
+    forwardBox(c) +
+    checklistBox(GUEST.prepare.title, GUEST.prepare.items.map((i) => r(i, vars))) +
+    timePlaceVisual(c) +
+    scheduleSection(c, "timeline") +
+    checkinSection(c, "visual", GUEST.checkinSteps, GUEST.wristbandIntro) +
+    rulesSection(c, "grouped", guestRules()) +
+    mediaSection(c, "visual", GUEST.mediaText) +
+    transport(c, "visual") +
+    closing(c, GUEST.closing);
+  const subject = guestSubject(a.event);
+  const hero = a.images.poster
+    ? (a.event.info_url ? `<a href="${escapeHtml(a.event.info_url)}" target="_blank">` : "") +
+      `<img src="${escapeHtml(a.images.poster)}" width="600" alt="${escapeHtml(posterAlt(c))}" style="display:block;width:100%;max-width:600px;height:auto;border:0;">` +
+      (a.event.info_url ? "</a>" : "")
+    : undefined;
+  const html = emailShell({
+    subject,
+    label: GUEST.label,
+    eyebrow: GUEST.eyebrow,
+    title: `Kajian dr. Aisah Dahlan`,
+    preheader: GUEST.preheader,
+    body,
+    origin: a.origin,
+    contact: a.contact,
+    logoSrc: a.images.logo,
+    hero,
+  });
+  return { subject, html, text: guestPlainText(c) };
+}
+
+function guestPlainText(c: Ctx): string {
+  const { a, vars } = c;
+  const L: string[] = [];
+  const h = (s: string) => L.push("", s.toUpperCase(), "-".repeat(s.length));
+  L.push("Assalamu'alaikum warahmatullahi wabarakatuh,", "", t(GUEST.greeting, vars), "", t(GUEST.intro, vars));
+  if (a.event.theme) L.push(`"${a.event.theme}"`);
+  L.push("", t(GUEST.introAfter, vars));
+  h(GUEST.forward.title);
+  for (const p of GUEST.forward.paragraphs) L.push(t(p, vars));
+  h("Waktu dan Tempat");
+  L.push(
+    `Hari/Tanggal: ${weekday(a.event.starts_at)}, ${c.hijri ? `${c.hijri} / ` : ""}${c.dateLong}`,
+    `Waktu: ${c.opens}-${c.ends} CET (registrasi mulai ${c.opens}, acara mulai ${REMINDER.programmeStart})`,
+  );
+  if (c.place) L.push(`Lokasi: ${c.place}`);
+  if (a.event.location_map_url) L.push(`Peta: ${a.event.location_map_url}`);
+  h("Susunan Acara");
+  for (const s of REMINDER.schedule) L.push(`${s.time}: ${s.items.map((x) => t(x, vars)).join("; ")}`);
+  h("Teknis Daftar Ulang");
+  const ck = REMINDER.checkin;
+  GUEST.checkinSteps.forEach((s, i) => L.push(`${i + 1}. ${t(s, vars)}`));
+  L.push(
+    `   - ${t(GUEST.wristbandIntro, vars)} oranye untuk ${wristbandFor("anak")!.who}, biru untuk ${wristbandFor("dewasa")!.who}. ${t(ck.wristbandRule, vars)}`,
+    `   - ${t(ck.coupon, vars)}`,
+    `   - ${t(ck.shoes, vars)} ${t(ck.shoesWomen, vars)} ${t(ck.shoesMen, vars)}`,
+  );
+  h("Tata Tertib");
+  guestRules().forEach((x, i) => L.push(`${i + 1}. ${t(x.lead, vars)} ${t(x.text, vars)}`));
+  if (MEDIA_TEXT) {
+    h(MEDIA_TEXT.title);
+    L.push(`${t(MEDIA_TEXT.lead, vars)} ${t(GUEST.mediaText, vars)}`);
+  }
+  h("Transportasi dan Parkir");
+  for (const x of REMINDER.transport) L.push(`- ${x.lead}: ${t(x.text, vars)}`);
+  L.push("", t(GUEST.closing, vars), "", "Wassalamu'alaikum warahmatullahi wabarakatuh,", "Panitia Kajian PPME Den Haag");
   return L.join("\n");
 }

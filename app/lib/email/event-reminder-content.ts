@@ -99,6 +99,8 @@ export const REMINDER = {
     { group: "before", lead: "Hadir tepat waktu.", text: "Registrasi dibuka pukul {opens} CET dan acara dimulai pukul {start} CET." },
     {
       group: "before",
+      /** Only for registrants with a QR code: left out of the invited-guest email. */
+      onlyWithQr: true,
       lead: "Siapkan kode QR masing-masing peserta",
       text: "untuk daftar ulang. Peserta yang tidak dapat menunjukkan kode QR tidak diperbolehkan masuk ke lokasi acara. Simpan email ini, atau simpan tangkapan layar / cetakan kode QR.",
     },
@@ -126,7 +128,7 @@ export const REMINDER = {
     { group: "before", lead: "Berwudhu dari rumah", text: "dan jaga wudhu sebisa mungkin, karena tempat wudhu terbatas." },
     { group: "during", lead: "Atur ponsel ke mode senyap atau getar", text: "selama acara berlangsung." },
     { group: "during", lead: "Jaga kebersihan dan ketertiban", text: "selama dan setelah acara." },
-  ] as { group: "before" | "during"; lead: string; text: string }[],
+  ] as { group: "before" | "during"; lead: string; text: string; onlyWithQr?: boolean }[],
 
   /**
    * Documentation + live stream notice, same promise as the registration form (media consent) and lib/rules.ts.
@@ -165,5 +167,68 @@ export const REMINDER = {
   },
 
   /** {contact} = EMAIL_REPLY_TO (event@ppmedenhaag.nl). */
+  closing: "Terima kasih atas perhatian Bapak/Ibu. Jika ada pertanyaan, silakan hubungi panitia di {contact}.",
+} as const;
+
+/**
+ * Email for INVITED GUESTS (tamu undangan / VIP), same look as design A. Generic: no name, no personal data, no QR code.
+ * Sent only to a few panitia from /admin/email-pengingat, who forward it to the organisations' representatives.
+ * At the desk a guest says their name and organisation, checked against the guest list (/admin/tamu, scanner
+ * "Tamu undangan" screen). Time/place, schedule, transport, wristbands, the other rules and the documentation notice
+ * are shared with REMINDER above, so a change there shows in both emails.
+ */
+export const GUEST = {
+  label: "Tamu Undangan",
+  eyebrow: "Informasi tamu undangan",
+  /** Subject: "<subject> – <weekday, date>". */
+  subject: "Informasi Tamu Undangan: Kajian bersama {speakerShort}",
+  preheader: "Waktu, lokasi, susunan acara dan cara daftar ulang untuk tamu undangan.",
+  greeting: "Yth. Bapak/Ibu tamu undangan,",
+  intro: "Terima kasih atas kesediaan Bapak/Ibu untuk hadir sebagai tamu undangan dalam kajian bersama **Ibu {speaker}** dengan tema:",
+  introAfter:
+    "Izinkan kami sebagai panitia menyampaikan beberapa informasi terkait acara, demi kenyamanan dan kelancaran acara bersama.",
+
+  forward: {
+    title: "Untuk perwakilan organisasi",
+    /** One paragraph per entry. Capacity is almost full: names may change, the number may go down, never up. */
+    paragraphs: [
+      "Mohon teruskan email ini kepada seluruh anggota rombongan dan pastikan nama setiap anggota sudah tercantum dalam daftar tamu undangan.",
+      "Mengingat kapasitas tempat yang sudah hampir penuh, kami mohon pengertian Bapak/Ibu: **penggantian nama** atau **pengurangan jumlah tamu** masih dapat kami bantu, namun mohon maaf, kami belum dapat menerima **penambahan jumlah tamu** di luar alokasi yang telah disampaikan.",
+      "Perubahan mohon dikabarkan kepada panitia di {contact} sebelum hari acara, agar daftar di meja registrasi sudah diperbarui.",
+    ],
+  },
+
+  prepare: {
+    title: "Persiapkan sebelum berangkat",
+    items: [
+      "Sebutkan **nama lengkap dan nama organisasi** di meja registrasi (tanpa kode QR)",
+      "**Berwudhu dari rumah**, tempat wudhu terbatas",
+      "Datang mulai **{opens}**, acara dimulai pukul **{start}**",
+    ],
+  },
+
+  /** Replaces the three daftar ulang steps; wristband, kupon and shoe bag come from REMINDER.checkin. */
+  checkinSteps: [
+    "Ikuti arahan petugas keamanan dengan tertib.",
+    "Datang ke meja registrasi dan sebutkan **nama lengkap serta nama organisasi** Bapak/Ibu. Panitia akan mencocokkannya dengan daftar tamu undangan. **Tamu undangan tidak memerlukan kode QR.**",
+    "Setelah nama ditemukan dalam daftar, setiap tamu mendapatkan:",
+  ],
+  /** Replaces REMINDER.checkin.wristbandIntro (guests did not register themselves). */
+  wristbandIntro: "**Gelang akses**, sesuai usia:",
+
+  /** Takes the place of the QR rule in tata tertib. */
+  nameRule: {
+    group: "before" as const,
+    lead: "Sebutkan nama lengkap dan nama organisasi",
+    text: "di meja registrasi agar panitia dapat mencocokkannya dengan daftar tamu undangan.",
+  },
+
+  /** Documentation notice: REMINDER.media lead + this text. {contact} = EMAIL_REPLY_TO. */
+  mediaText:
+    "Dokumentasi dapat dipublikasikan di kanal PPME Den Haag. Bila Bapak/Ibu atau anggota rombongan (termasuk anak-anak) tidak ingin tampil, mohon beri tahu panitia di lokasi atau melalui {contact}.",
+
+  /** Check-in line in the calendar entry (.ics and Google/Outlook links). */
+  calendarNote: "Tamu undangan: sebutkan nama lengkap dan nama organisasi di meja registrasi (tanpa kode QR).",
+
   closing: "Terima kasih atas perhatian Bapak/Ibu. Jika ada pertanyaan, silakan hubungi panitia di {contact}.",
 } as const;

@@ -174,6 +174,7 @@ describe("guests at the door (scanner)", () => {
     const groups = await listGuestsForScanner(db, event.id);
     expect(groups).toEqual([
       {
+        kind: "guest",
         org: "Komunitas Uji",
         members: [
           expect.objectContaining({ name: "Ahmad Fauzi", ageGroup: "dewasa", insideAt: null }),
@@ -252,8 +253,8 @@ describe("guests at the door (scanner)", () => {
 
   it("search matches every word in name or organisation, accent-insensitive", () => {
     const groups = [
-      { org: "Sapta #2", members: [{ id: "1", name: "Budi Santoso", ageGroup: "dewasa" as const, insideAt: null }, { id: "2", name: "Sari Lestari", ageGroup: "dewasa" as const, insideAt: "x" }] },
-      { org: "Harmoni", members: [{ id: "3", name: "Dewi Anggraini Smít", ageGroup: "dewasa" as const, insideAt: null }] },
+      { kind: "guest" as const, org: "Sapta #2", members: [{ id: "1", name: "Budi Santoso", ageGroup: "dewasa" as const, insideAt: null }, { id: "2", name: "Sari Lestari", ageGroup: "dewasa" as const, insideAt: "x" }] },
+      { kind: "guest" as const, org: "Harmoni", members: [{ id: "3", name: "Dewi Anggraini Smít", ageGroup: "dewasa" as const, insideAt: null }] },
     ];
     expect(matchGuests(groups, "smit").map((g) => g.members.map((m) => m.id))).toEqual([["3"]]);
     expect(matchGuests(groups, "sapta sari")[0].members.map((m) => m.id)).toEqual(["2"]);

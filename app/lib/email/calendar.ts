@@ -25,14 +25,22 @@ const icsStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, "
 
 const summary = (e: CalendarEvent) => `${e.title}${e.speaker ? ` bersama ${e.speaker}` : ""}`;
 
+/** Default check-in line in the calendar entry (registrants with a QR code). */
+export const CHECKIN_NOTE_QR = "Tunjukkan QR Code dari email konfirmasi kepada panitia saat check-in.";
+
+/** Optional wording for the calendar entry, e.g. the invited-guest email (no QR code). */
+export interface CalendarOptions {
+  checkinNote?: string;
+}
+
 /** Plain-text description shared by the .ics and the web links. */
-export function calendarDescription(e: CalendarEvent): string {
+export function calendarDescription(e: CalendarEvent, opts: CalendarOptions = {}): string {
   return [
     e.theme ? `Tema: ${e.theme}` : null,
     locationText(e) ? `Lokasi: ${locationText(e)}` : null,
     e.location_map_url ? `Peta: ${e.location_map_url}` : null,
     "Penyelenggara: Panitia Kajian PPME Den Haag",
-    "Tunjukkan QR Code dari email konfirmasi kepada panitia saat check-in.",
+    opts.checkinNote ?? CHECKIN_NOTE_QR,
     e.info_url ? `Info acara: ${e.info_url}` : null,
   ]
     .filter(Boolean)
@@ -65,7 +73,7 @@ function fold(line: string): string {
 }
 
 /** The calendar file. UID is stable per event, so adding it twice updates the same entry instead of duplicating it. */
-export function buildIcs(e: CalendarEvent, now: Date = new Date(), sequence = 0): string {
+export function buildIcs(e: CalendarEvent, now: Date = new Date(), sequence = 0, opts: CalendarOptions = {}): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -81,7 +89,7 @@ export function buildIcs(e: CalendarEvent, now: Date = new Date(), sequence = 0)
     `DTEND:${icsStamp(e.ends_at)}`,
     `SUMMARY:${icsEscape(summary(e))}`,
     ...(locationText(e) ? [`LOCATION:${icsEscape(locationText(e))}`] : []),
-    `DESCRIPTION:${icsEscape(calendarDescription(e))}`,
+    `DESCRIPTION:${icsEscape(calendarDescription(e, opts))}`,
     ...(e.info_url ? [`URL:${e.info_url}`] : []),
     "STATUS:CONFIRMED",
     "TRANSP:OPAQUE",
@@ -96,21 +104,21 @@ export function buildIcs(e: CalendarEvent, now: Date = new Date(), sequence = 0)
   return lines.map(fold).join("\r\n") + "\r\n";
 }
 
-export function icsAttachment(e: CalendarEvent, now?: Date, sequence = 0) {
+export function icsAttachment(e: CalendarEvent, now?: Date, sequence = 0, opts: CalendarOptions = {}) {
   return {
     filename: "kajian-ppme-den-haag.ics",
-    contentBase64: bytesToBase64(new TextEncoder().encode(buildIcs(e, now, sequence))),
+    contentBase64: bytesToBase64(new TextEncoder().encode(buildIcs(e, now, sequence, opts))),
     contentType: "text/calendar; charset=utf-8",
   };
 }
 
 /** Links that open the "new event" form of an online calendar, prefilled. */
-export function calendarLinks(e: CalendarEvent): { google: string; outlook: string } {
+export function calendarLinks(e: CalendarEvent, opts: CalendarOptions = {}): { google: string; outlook: string } {
   const google = new URL("https://calendar.google.com/calendar/render");
   google.searchParams.set("action", "TEMPLATE");
   google.searchParams.set("text", summary(e));
   google.searchParams.set("dates", `${icsStamp(e.starts_at)}/${icsStamp(e.ends_at)}`);
-  google.searchParams.set("details", calendarDescription(e));
+  google.searchParams.set("details", calendarDescription(e, opts));
   if (locationText(e)) google.searchParams.set("location", locationText(e));
 
   const outlook = new URL("https://outlook.live.com/calendar/0/deeplink/compose");
@@ -119,7 +127,7 @@ export function calendarLinks(e: CalendarEvent): { google: string; outlook: stri
   outlook.searchParams.set("subject", summary(e));
   outlook.searchParams.set("startdt", new Date(e.starts_at).toISOString());
   outlook.searchParams.set("enddt", new Date(e.ends_at).toISOString());
-  outlook.searchParams.set("body", calendarDescription(e));
+  outlook.searchParams.set("body", calendarDescription(e, opts));
   if (locationText(e)) outlook.searchParams.set("location", locationText(e));
   return { google: google.toString(), outlook: outlook.toString() };
 }

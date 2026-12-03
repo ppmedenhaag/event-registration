@@ -5,6 +5,7 @@ import {
   MagnifyingGlassIcon,
   ArrowTopRightOnSquareIcon,
   BeakerIcon,
+  ChartBarIcon,
   CheckBadgeIcon,
   ComputerDesktopIcon,
   DevicePhoneMobileIcon,
@@ -14,6 +15,7 @@ import {
   PaperAirplaneIcon,
   PauseIcon,
   PlayIcon,
+  StarIcon,
   StopIcon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
@@ -34,13 +36,14 @@ import {
   reminderVersions,
   retryFailed,
   saveTestRecipients,
+  sendGuestEmails,
   sendNext,
   sendTestEmails,
   setCampaignPaused,
 } from "~/lib/campaigns.server";
 import { emailConfig } from "~/lib/config.server";
 import { getEventBySlug } from "~/lib/db.server";
-import { REMINDER_STATE, shortDeliveryDetail, type ReminderState } from "~/lib/delivery-text";
+import { REMINDER_STATE, reminderNeedsAttention, shortDeliveryDetail, type ReminderState } from "~/lib/delivery-text";
 import { ENABLED_VARIANTS, MAP_TEXT, VARIANT_LABEL, type ReminderVariant } from "~/lib/email/event-reminder";
 import { getAppEnv } from "~/lib/env.server";
 import { formatDateTime, formatLongDate, formatTime } from "~/lib/format";
@@ -61,10 +64,13 @@ export async function loader() {
   const overview = await campaignOverview(env.DB);
   if (!overview) throw new Response("Kampanye belum ada: jalankan migrasi 0025.", { status: 500 });
   const versions = await reminderVersions(event, cfg.replyTo);
-  const deliveries = await campaignDeliveryList(env.DB);
+  const now = new Date();
+  // attention = the email did not (verifiably) arrive: same rule as the WhatsApp QR panel and the scanner name list.
+  const deliveries = (await campaignDeliveryList(env.DB)).map((d) => ({ ...d, attention: reminderNeedsAttention(d.state, d.sent_at, now) }));
   return {
     overview,
     deliveries,
+    updatedAt: formatTime(now.toISOString()),
     versions,
     pilotSize: PILOT_SIZE,
     event: {
@@ -106,6 +112,8 @@ export async function action({ request, context }: Route.ActionArgs) {
       return setCampaignPaused(env.DB, actor, false);
     case "retry-failed":
       return retryFailed(env.DB, actor);
+    case "send-guest":
+      return sendGuestEmails(env.DB, cfg, event, actor, text("addresses"));
     default:
       return { ok: false, message: "Aksi tidak dikenal." };
   }
@@ -520,35 +528,14 @@ function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
       }}
     />
   );
-  const row = (title: string, s: typeof member) => (
-    <div>
-      <h3 className="mb-2 text-sm font-semibold text-slate-900">{title}</h3>
-      <StatGroup>
-        <Stat label="Pendaftaran" value={s.registrations} sub={`${s.tickets} QR`} />
-        <Stat
-          label="Terkirim"
-          value={s.sent}
-          sub={s.delivered || s.bounced ? `${s.delivered} sampai di server penerima${s.bounced ? ` · ${s.bounced} bounce/spam` : ""}` : undefined}
-        />
-        <Stat label="Menunggu dikirim" value={s.pending} sub={s.notQueued ? `${s.notQueued} belum dijadwalkan` : undefined} />
-        <Stat label="Gagal / dilewati" value={`${s.failed} / ${s.skipped}`} />
-      </StatGroup>
-    </div>
-  );
+  // The per-group numbers live in "Laporan pengiriman"; the pre-send checklist (gate) is still in every confirm dialog.
   return (
     <Panel
-      title="Kirim ke peserta"
+      title="Kontrol pengiriman"
       icon={PaperAirplaneIcon}
       actions={<span className={`rounded px-2 py-0.5 text-xs font-medium ${status.className}`}>{status.label}</span>}
     >
-      <Callout tone="warning" icon={ExclamationTriangleIcon} title="Sebelum mengirim ke peserta" className="mb-5">
-        {gate}
-      </Callout>
-      <div className="space-y-5">
-        {row("Anggota", member)}
-        {row("Non-anggota", nonMember)}
-      </div>
-      <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+      <div className="flex flex-wrap gap-2">
         {queueButton("pilot", `Kirim bertahap: pilot ${data.pilotSize} anggota`, member.notQueued, `${data.pilotSize} pendaftaran anggota pertama akan dikirim bertahap. Periksa hasilnya (dasbor Resend, balasan) sebelum mengirim ke yang lain.`)}
         {queueButton("member", `Kirim bertahap semua anggota (${member.notQueued})`, member.notQueued, `${member.notQueued} pendaftaran anggota akan dikirim bertahap.`)}
         {queueButton("non_member", `Kirim bertahap semua non-anggota (${nonMember.notQueued})`, nonMember.notQueued, `${nonMember.notQueued} pendaftaran non-anggota akan dikirim bertahap.`)}
@@ -573,54 +560,253 @@ function SendPanel({ data }: { data: Route.ComponentProps["loaderData"] }) {
   );
 }
 
-function ProblemsPanel({ problems }: { problems: Route.ComponentProps["loaderData"]["overview"]["problems"] }) {
-  if (!problems.length) return null;
+/**
+ * Generic email for invited guests (tamu undangan / VIP): preview + send to a few panitia, who forward it.
+ * No name, no QR code, not tracked in the campaign tables (only an audit line with counts).
+ */
+function GuestPanel({ recipients, mode }: { recipients: string; mode: Route.ComponentProps["loaderData"]["mode"] }) {
+  const [width, setWidth] = useState<"phone" | "desktop">("phone");
+  const [addresses, setAddresses] = useState(recipients);
+  const count = addresses.split(/[\s,;]+/).filter((s) => s.includes("@")).length;
+  const src = "/admin/email-pengingat/preview?v=guest";
   return (
     <Panel
-      title={`Perlu diperiksa (${problems.length})`}
+      title="Email tamu undangan"
+      icon={StarIcon}
+      actions={
+        <a href={src} target="_blank" rel="noreferrer" className={buttonClass("ghost", "sm")}>
+          <ArrowTopRightOnSquareIcon className="size-4" aria-hidden="true" />
+          Tab baru
+        </a>
+      }
+    >
+      <p className="mb-4 text-sm text-slate-700">
+        Email umum untuk tamu undangan / VIP: tanpa nama, tanpa data pribadi dan tanpa kode QR. Tamu menyebutkan nama dan organisasi di meja
+        registrasi untuk dicocokkan dengan daftar tamu undangan. Kirim ke beberapa panitia, lalu panitia meneruskannya ke perwakilan
+        organisasi.
+      </p>
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div>
+          <div role="group" aria-label="Lebar" className="mb-3 inline-flex gap-1">
+            <button type="button" aria-pressed={width === "phone"} onClick={() => setWidth("phone")} className={buttonClass(width === "phone" ? "primary" : "secondary", "sm")}>
+              <DevicePhoneMobileIcon className="size-4" aria-hidden="true" />
+              Ponsel
+            </button>
+            <button type="button" aria-pressed={width === "desktop"} onClick={() => setWidth("desktop")} className={buttonClass(width === "desktop" ? "primary" : "secondary", "sm")}>
+              <ComputerDesktopIcon className="size-4" aria-hidden="true" />
+              Desktop
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
+            <iframe
+              title="Pratinjau email tamu undangan"
+              src={src}
+              sandbox=""
+              className="mx-auto block h-[75vh] max-w-full border-0 bg-white shadow-sm"
+              style={{ width: width === "phone" ? 375 : 700 }}
+            />
+          </div>
+        </div>
+        <div className="space-y-3">
+          <Field>
+            <Label className="mb-1.5 block text-sm font-medium text-slate-700">Kirim ke (panitia)</Label>
+            <Textarea
+              rows={6}
+              value={addresses}
+              onChange={(e) => setAddresses(e.target.value)}
+              className={`${inputClass} font-mono text-[13px] leading-relaxed`}
+            />
+            <p className="mt-1.5 text-xs text-slate-500">Satu alamat per baris (maks. 10). Terisi dari daftar penguji; boleh diubah, tidak disimpan.</p>
+          </Field>
+          <p className="text-xs text-slate-500">
+            {mode.test === "resend" ? (
+              <>
+                Email <strong className="text-slate-700">dikirim sungguhan</strong> lewat Resend, tanpa banner tes.
+              </>
+            ) : (
+              <>
+                Email <strong className="text-slate-700">tidak dikirim</strong>, hanya disimpan di Outbox email.
+              </>
+            )}
+          </p>
+          <ActionButton
+            intent="send-guest"
+            label={`Kirim email tamu undangan (${count})`}
+            icon={PaperAirplaneIcon}
+            size="md"
+            disabled={count === 0}
+            extra={{ addresses }}
+            confirm={{
+              title: "Kirim email tamu undangan",
+              description: (
+                <>
+                  Email umum untuk tamu undangan dikirim ke <strong>{count} alamat</strong> panitia untuk diteruskan. Isinya sama untuk semua, tanpa nama dan
+                  tanpa kode QR.
+                </>
+              ),
+              confirmLabel: "Kirim",
+              tone: "info",
+              icon: EnvelopeIcon,
+            }}
+          />
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+const TONE_CLASS = { ok: "text-emerald-700", wait: "text-amber-700", bad: "text-red-600", none: "text-slate-500" } as const;
+
+type DeliveryRow = Route.ComponentProps["loaderData"]["deliveries"][number];
+
+/** Order of the states in the report (most important first). */
+const REPORT_STATES: ReminderState[] = ["sampai", "terkirim", "tertunda", "bounce", "spam", "gagal", "macet", "menunggu", "belum", "dilewati"];
+
+/** Sent / delivered / issues at a glance, per group, with a manual refresh. */
+function ReportPanel({ rows, updatedAt, status }: { rows: DeliveryRow[]; updatedAt: string; status: string }) {
+  const revalidator = useRevalidator();
+  const st = STATUS_LABEL[status] ?? STATUS_LABEL.draft;
+  const cols = [
+    { label: "Semua", rows },
+    { label: "Anggota", rows: rows.filter((r) => r.is_member === 1) },
+    { label: "Non-anggota", rows: rows.filter((r) => r.is_member !== 1) },
+  ];
+  const count = (list: DeliveryRow[], state: ReminderState) => list.filter((r) => r.state === state).length;
+  const sentStates: ReminderState[] = ["sampai", "terkirim", "tertunda", "bounce", "spam"];
+  const sent = rows.filter((r) => sentStates.includes(r.state)).length;
+  const attention = rows.filter((r) => r.attention).length;
+  const waiting = rows.filter((r) => r.state === "menunggu" || r.state === "belum").length;
+  const tickets = rows.reduce((n, r) => n + r.tickets, 0);
+  const states = REPORT_STATES.filter((s) => count(rows, s) > 0);
+  return (
+    <Panel
+      title="Laporan pengiriman"
+      icon={ChartBarIcon}
+      actions={
+        <>
+          <span className={`rounded px-2 py-0.5 text-xs font-medium ${st.className}`}>{st.label}</span>
+          <button type="button" onClick={() => revalidator.revalidate()} disabled={revalidator.state !== "idle"} className={buttonClass("ghost", "sm")}>
+            {revalidator.state !== "idle" ? <Spinner /> : <ArrowPathIcon className="size-4" aria-hidden="true" />}
+            {updatedAt}
+          </button>
+        </>
+      }
+    >
+      <StatGroup>
+        <Stat label="Pendaftaran" value={rows.length} sub={`${tickets} kode QR`} />
+        <Stat label="Terkirim" value={sent} sub={`${count(rows, "sampai")} sampai di server penerima`} />
+        <Stat label="Perlu perhatian" value={attention} sub={attention ? "bounce, tertunda, gagal atau tanpa laporan" : "tidak ada"} />
+        <Stat label="Belum terkirim" value={waiting} sub={count(rows, "belum") ? `${count(rows, "belum")} belum dijadwalkan` : undefined} />
+      </StatGroup>
+      <div className="mt-5 overflow-x-auto">
+        <table className="w-full min-w-120 text-left text-sm">
+          <thead className="text-xs text-slate-500">
+            <tr className="border-b border-slate-200">
+              <th className="py-2 pr-3 font-medium">Status</th>
+              {cols.map((c) => (
+                <th key={c.label} className="py-2 pr-3 text-right font-medium">
+                  {c.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {states.map((s) => (
+              <tr key={s}>
+                <td className={`py-2 pr-3 ${TONE_CLASS[REMINDER_STATE[s].tone]}`}>{REMINDER_STATE[s].label}</td>
+                {cols.map((c) => (
+                  <td key={c.label} className="py-2 pr-3 text-right tabular-nums text-slate-700">
+                    {count(c.rows, s) || "–"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            <tr className="border-t border-slate-200 font-semibold text-slate-900">
+              <td className="py-2 pr-3">Total pendaftaran</td>
+              {cols.map((c) => (
+                <td key={c.label} className="py-2 pr-3 text-right tabular-nums">
+                  {c.rows.length}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-3 text-xs text-slate-500">
+        "Sampai" = server email penerima sudah menerima (laporan Resend). "Terkirim (belum ada laporan)" lebih dari 1 jam juga dihitung
+        perlu perhatian.
+      </p>
+    </Panel>
+  );
+}
+
+/** Registrations whose email did not (verifiably) arrive: open one for the QR codes to send by WhatsApp. */
+function AttentionPanel({ rows }: { rows: DeliveryRow[] }) {
+  const list = rows.filter((r) => r.attention);
+  const retryable = list.some((r) => r.state === "gagal" || r.state === "macet");
+  return (
+    <Panel
+      title={`Perlu perhatian (${list.length})`}
       icon={ExclamationTriangleIcon}
-      actions={<ActionButton intent="retry-failed" label="Coba lagi yang gagal" icon={ArrowPathIcon} tone="neutral" />}
+      actions={retryable ? <ActionButton intent="retry-failed" label="Coba lagi yang gagal" icon={ArrowPathIcon} tone="neutral" /> : undefined}
       flush
     >
-      <ul className="divide-y divide-slate-100 text-sm">
-        {problems.map((p) => (
-          <li key={p.registration_id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-2.5 sm:px-5">
-            <Link to={`/admin/registrations/${p.registration_id}`} className="font-medium text-brand hover:text-brand-dark">
-              {p.registrant_name ?? "(dihapus)"}
-            </Link>
-            <span
-              title={p.status === "sent" ? (p.delivery_detail ?? undefined) : (p.last_error ?? undefined)}
-              className={`text-xs ${p.status === "failed" || p.status === "sent" ? "text-red-600" : "text-slate-500"}`}
-            >
-              {p.status === "sent"
-                ? `${p.delivery_status === "complained" ? "ditandai spam" : "bounce"}: ${shortDeliveryDetail(p.delivery_detail)} · hubungi pendaftar lewat WhatsApp / alamat lain`
-                : p.status === "failed"
-                  ? `gagal (${p.attempts}x): ${p.last_error}`
-                  : p.status === "pending"
-                    ? `macet setelah ${p.attempts} percobaan (pengirim terhenti di tengah jalan)`
-                    : `dilewati: ${p.last_error}`}{" "}
-              · {formatDateTime(p.delivery_at ?? p.updated_at)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {list.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-slate-500 sm:px-5">Tidak ada: semua email yang terkirim sudah sampai.</p>
+      ) : (
+        <>
+          <p className="border-b border-slate-100 px-4 py-2.5 text-xs text-slate-500 sm:px-5">
+            Buka pendaftaran untuk menampilkan kode QR dan mengirimnya lewat WhatsApp. Nama-nama ini juga muncul di aplikasi check-in
+            (Daftar nama, tanpa QR).
+          </p>
+          <ul className="divide-y divide-slate-100 text-sm">
+            {list.map((r) => {
+              const st = REMINDER_STATE[r.state];
+              const note =
+                r.state === "bounce" || r.state === "spam"
+                  ? shortDeliveryDetail(r.delivery_detail)
+                  : r.state === "gagal" || r.state === "macet"
+                    ? r.last_error
+                    : r.state === "terkirim"
+                      ? "tidak ada laporan sampai"
+                      : r.state === "tertunda"
+                        ? "server penerima belum menerima"
+                        : null;
+              return (
+                <li key={r.registration_id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5 sm:px-5">
+                  <span className="min-w-0">
+                    <Link to={`/admin/registrations/${r.registration_id}`} className="font-medium text-brand hover:text-brand-dark">
+                      {r.registrant_name}
+                    </Link>
+                    <span className="ml-2 text-xs break-all text-slate-500">{r.email}</span>
+                  </span>
+                  <span className={`text-xs ${TONE_CLASS[st.tone]}`} title={r.delivery_detail ?? r.last_error ?? undefined}>
+                    {st.label}
+                    {note ? `: ${note}` : ""}
+                    {r.sent_at ? ` · ${formatDateTime(r.sent_at)}` : ""}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </Panel>
   );
 }
 
 // ---------------------------------------------------------------------------------------------- delivery list
 
-const LIST_FILTERS: { key: string; label: string; states?: ReminderState[] }[] = [
+const LIST_FILTERS: { key: string; label: string; states?: ReminderState[]; attention?: boolean }[] = [
   { key: "all", label: "Semua" },
   { key: "sampai", label: "Sampai", states: ["sampai"] },
   { key: "terkirim", label: "Terkirim, belum ada laporan", states: ["terkirim", "tertunda"] },
+  { key: "perhatian", label: "Perlu perhatian", attention: true },
   { key: "masalah", label: "Bounce / spam / gagal", states: ["bounce", "spam", "gagal", "macet"] },
   { key: "menunggu", label: "Menunggu dikirim", states: ["menunggu"] },
   { key: "belum", label: "Belum dijadwalkan", states: ["belum"] },
   { key: "dilewati", label: "Dilewati", states: ["dilewati"] },
 ];
-
-const TONE_CLASS = { ok: "text-emerald-700", wait: "text-amber-700", bad: "text-red-600", none: "text-slate-500" } as const;
 
 /** Every registration that should get the reminder, with the state of its email; filter, search, CSV. */
 function DeliveryListPanel({ rows }: { rows: Route.ComponentProps["loaderData"]["deliveries"] }) {
@@ -629,11 +815,13 @@ function DeliveryListPanel({ rows }: { rows: Route.ComponentProps["loaderData"][
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const inGroup = rows.filter((r) => group === "all" || (group === "member") === (r.is_member === 1));
-  const count = (f: (typeof LIST_FILTERS)[number]) => (f.states ? inGroup.filter((r) => f.states!.includes(r.state)).length : inGroup.length);
+  const matches = (f: (typeof LIST_FILTERS)[number], r: (typeof rows)[number]) =>
+    f.attention ? r.attention : !f.states || f.states.includes(r.state);
+  const count = (f: (typeof LIST_FILTERS)[number]) => inGroup.filter((r) => matches(f, r)).length;
   const active = LIST_FILTERS.find((f) => f.key === filter) ?? LIST_FILTERS[0];
   const shown = inGroup.filter(
     (r) =>
-      (!active.states || active.states.includes(r.state)) &&
+      matches(active, r) &&
       (!q || r.registrant_name.toLowerCase().includes(q) || r.email.toLowerCase().includes(q)),
   );
   return (
@@ -737,6 +925,10 @@ function DeliveryListPanel({ rows }: { rows: Route.ComponentProps["loaderData"][
 
 export default function EmailReminder({ loaderData }: Route.ComponentProps) {
   const { overview, versions, mode, event } = loaderData;
+  const { campaign } = overview;
+  // Design choice, test sends and the guest email are done (3 Dec 2026): hidden. The approval panel comes back only
+  // when sending is blocked (nothing approved yet, or the content changed since the approval).
+  const approvalNeeded = !campaign.approved_version || (!!campaign.approved_variant && versions[campaign.approved_variant] !== campaign.approved_version);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -744,17 +936,15 @@ export default function EmailReminder({ loaderData }: Route.ComponentProps) {
         title="Email pengingat akhir"
         description={
           <>
-            Pengingat terakhir sebelum acara ({event.when}) dengan informasi lengkap, QR Code setiap peserta, kalender (.ics), poster dan peta alur.
-            Urutan: tes ke panitia → setujui satu desain → pilot → anggota → non-anggota. Mode email: <strong>{mode.live}</strong>.
+            Laporan pengiriman pengingat terakhir sebelum acara ({event.when}). Mode email: <strong>{mode.live}</strong>.
           </>
         }
       />
-      <PreviewPanel versions={versions} />
-      <TestPanel recipients={overview.campaign.test_recipients} tests={overview.tests} mode={mode} />
-      <ApprovePanel campaign={overview.campaign} versions={versions} />
-      <SendPanel data={loaderData} />
-      <ProblemsPanel problems={overview.problems} />
+      {approvalNeeded ? <ApprovePanel campaign={campaign} versions={versions} /> : null}
+      <ReportPanel rows={loaderData.deliveries} updatedAt={loaderData.updatedAt} status={campaign.status} />
+      <AttentionPanel rows={loaderData.deliveries} />
       <DeliveryListPanel rows={loaderData.deliveries} />
+      <SendPanel data={loaderData} />
     </div>
   );
 }
