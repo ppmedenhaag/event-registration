@@ -6,6 +6,7 @@ import {
   ExclamationTriangleIcon,
   LifebuoyIcon,
   ShieldExclamationIcon,
+  SignalSlashIcon,
   StarIcon,
   UserGroupIcon,
   XCircleIcon,
@@ -35,6 +36,9 @@ export function VerdictView({
   onDeny,
   onClose,
   onHelp,
+  error = null,
+  offline = false,
+  onDismissError,
 }: {
   result: LookupResult;
   isLead: boolean;
@@ -43,6 +47,10 @@ export function VerdictView({
   onDeny: (reason: DenyChoice) => void;
   onClose: () => void;
   onHelp: () => void;
+  /** A failed confirm (no connection, server error): shown above the buttons so the scanner knows to tap again. */
+  error?: string | null;
+  offline?: boolean;
+  onDismissError?: () => void;
 }) {
   const T = useT();
   const soft = !!result.soft;
@@ -87,7 +95,7 @@ export function VerdictView({
         </div>
       </header>
 
-      <div className="mx-auto w-full max-w-md flex-1 px-6 pt-6 pb-48">
+      <div className={`mx-auto w-full max-w-md flex-1 px-6 pt-6 ${error || offline ? "pb-80" : "pb-48"}`}>
         {result.guest ? (
           <p className="mb-4 inline-flex items-center gap-1.5 rounded-md bg-brand-50 px-2.5 py-1 text-sm font-semibold text-brand-dark ring-1 ring-brand-200 ring-inset">
             <StarIcon className="size-4" aria-hidden="true" />
@@ -155,6 +163,23 @@ export function VerdictView({
 
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white/95 backdrop-blur-md">
         <div className="mx-auto max-w-md space-y-2 px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {offline ? (
+            <p className="flex items-center gap-2 rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white" role="alert">
+              <SignalSlashIcon className="size-4 shrink-0" aria-hidden="true" />
+              {T("noConnection")}
+            </p>
+          ) : null}
+          {error ? (
+            <div className="flex items-start gap-2 border-l-2 border-red-600 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-900" role="alert">
+              <ExclamationTriangleIcon className="mt-0.5 size-4 shrink-0 text-red-600" aria-hidden="true" />
+              <span className="min-w-0 flex-1">{error}</span>
+              {onDismissError ? (
+                <button type="button" onClick={onDismissError} aria-label={T("close")} className="-mt-1 -mr-1 flex size-8 shrink-0 items-center justify-center rounded-md text-red-700 hover:bg-red-100">
+                  <XMarkIcon className="size-4" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {denying ? (
             <DenyChoices busy={busy} onPick={onDeny} onCancel={() => setDenying(false)} />
           ) : (

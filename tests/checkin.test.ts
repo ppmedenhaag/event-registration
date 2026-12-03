@@ -252,14 +252,28 @@ describe("admit (first scan wins)", () => {
     expect(n!.n).toBe(1);
   });
 
-  it("same scanner re-scanning within 10 seconds gets a soft note and no duplicate alarm in the log", async () => {
+  it("same scanner re-scanning within 3 minutes gets a soft note and no duplicate alarm in the log", async () => {
     const s = await addScanner();
     const m = await member(1);
     await admitParticipants(db, event, s, { participantIds: [m.parts[0].id], requestId: "req-soft-00001" }, DOOR);
     expect(await lookup(s, m.codes[0], at(4_000))).toMatchObject({ reason: "already_in", soft: true });
+    expect(await lookup(s, m.codes[0], at(170_000))).toMatchObject({ reason: "already_in", soft: true });
     const dups = await db.prepare("SELECT COUNT(*) n FROM checkin_log WHERE action = 'duplicate'").first<{ n: number }>();
     expect(dups!.n).toBe(0);
-    expect(await lookup(s, m.codes[0], at(30_000))).toMatchObject({ reason: "already_in", soft: false });
+    expect(await lookup(s, m.codes[0], at(181_000))).toMatchObject({ reason: "already_in", soft: false });
+  });
+
+  it("family admitted with select all: the next member's own QR is soft for that scanner, a full alarm for another, never admittable", async () => {
+    const s = await addScanner();
+    const other = await addScanner();
+    const m = await member(3);
+    await admitParticipants(db, event, s, { participantIds: m.parts.map((p) => p.id), requestId: "req-famsoft-001" }, DOOR);
+    const mine = await lookup(s, m.codes[1], at(45_000));
+    expect(mine).toMatchObject({ verdict: "red", reason: "already_in", soft: true, overridable: false, inside: 3, total: 3 });
+    const theirs = await lookup(other, m.codes[2], at(50_000));
+    expect(theirs).toMatchObject({ verdict: "red", reason: "already_in", soft: false });
+    const dups = await db.prepare("SELECT COUNT(*) n FROM checkin_log WHERE action = 'duplicate'").first<{ n: number }>();
+    expect(dups!.n).toBe(1);
   });
 
   it("family shortcut: several people in one batch, partly already inside", async () => {

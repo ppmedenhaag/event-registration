@@ -39,7 +39,12 @@ export type Verdict = "green" | "amber" | "red";
 export type GateState = "off" | "before" | "open" | "after";
 export type AgeGroup = "balita" | "anak" | "remaja" | "dewasa";
 
-export const SOFT_RESCAN_MS = 10_000;
+/**
+ * A person this same scanner let in less than 3 minutes ago gets a calm note instead of the red alarm: the guest's QR
+ * read twice, or the next family member showing their own QR after a "select all" admit. Still not admittable;
+ * another scanner, or a later scan, gets the full duplicate alarm (the forwarded-QR case).
+ */
+export const SOFT_RESCAN_MS = 3 * 60_000;
 export const UNDO_WINDOW_MS = 2 * 60_000;
 export const MAX_ADMIT_BATCH = 12;
 const LOOKUPS_PER_MINUTE = 40;
