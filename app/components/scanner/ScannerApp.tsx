@@ -17,6 +17,7 @@ import {
   SignalSlashIcon,
   SpeakerWaveIcon,
   SpeakerXMarkIcon,
+  EnvelopeIcon,
   StarIcon,
   UserGroupIcon,
   WrenchScrewdriverIcon,
@@ -41,7 +42,7 @@ import { SelfTest } from "./SelfTest";
 import { MyStatsScreen, TeamScreen } from "./Stats";
 import { VerdictView, type DenyChoice } from "./VerdictView";
 
-type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team" | "guests";
+type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team" | "guests" | "noqr";
 type View =
   | { kind: "scanning" }
   | { kind: "checking" }
@@ -62,6 +63,8 @@ interface PulseResponse {
   inside: number;
   expected: number;
   guests?: { inside: number; expected: number };
+  /** Registrants whose reminder email did not arrive (own screen). */
+  noQr?: { inside: number; expected: number };
   mine: { people: number; registrations: number };
   lead: LeadSummary | null;
 }
@@ -87,6 +90,8 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const [stats, setStats] = useState<{ inside: number; expected: number } | null>(null);
   const [guestStats, setGuestStats] = useState<{ inside: number; expected: number } | null>(null);
   const [guestQuery, setGuestQuery] = useState("");
+  const [noQrStats, setNoQrStats] = useState<{ inside: number; expected: number } | null>(null);
+  const [noQrQuery, setNoQrQuery] = useState("");
   const [mine, setMine] = useState<{ people: number; registrations: number } | null>(null);
   const [lead, setLead] = useState<LeadSummary | null>(null);
   const [undo, setUndo] = useState<{ ids: string[]; practice: boolean } | null>(null);
@@ -135,7 +140,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const pulseState: "scanning" | "idle" | "camera_problem" =
     started && (camera === "denied" || camera === "error" || camera === "unsupported")
       ? "camera_problem"
-      : (screen === "scan" && started && camera === "running") || screen === "guests"
+      : (screen === "scan" && started && camera === "running") || screen === "guests" || screen === "noqr"
         ? "scanning"
         : "idle";
   useEffect(() => {
@@ -147,6 +152,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
         setOnline(true);
         setStats({ inside: res.data.inside, expected: res.data.expected });
         setGuestStats(res.data.guests ?? null);
+        setNoQrStats(res.data.noQr ?? null);
         setMine(res.data.mine);
         setLead(res.data.lead);
       } else if (res.kind === "session") window.location.href = "/scan/login";
@@ -233,7 +239,10 @@ export function ScannerApp({ scanner, contacts }: Props) {
       setView({ kind: "done", name, count: admitted.length, ids: admitted.map((i) => i.id), practice: !!view.result.practice });
       setUndo({ ids: admitted.map((i) => i.id), practice: !!view.result.practice });
       justAdmitted.current = { code: view.code, until: Date.now() + 8000 };
-      if (view.result.guest) setGuestQuery("");
+      if (view.code.startsWith("guest:")) {
+        setGuestQuery("");
+        setNoQrQuery("");
+      }
       setTimeout(() => setView((v) => (v.kind === "done" ? { kind: "scanning" } : v)), 1300);
       return;
     }
@@ -351,10 +360,14 @@ export function ScannerApp({ scanner, contacts }: Props) {
     );
   }
 
-  if (screen === "guests" && !practice) {
+  if ((screen === "guests" || screen === "noqr") && !practice) {
     return (
       <>
-        <GuestList query={guestQuery} onQuery={setGuestQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
+        {screen === "noqr" ? (
+          <GuestList key="noqr" kind="no_qr" query={noQrQuery} onQuery={setNoQrQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
+        ) : (
+          <GuestList key="guests" query={guestQuery} onQuery={setGuestQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
+        )}
         {view.kind === "checking" ? (
           <div className="fixed inset-0 z-40 flex items-center justify-center gap-2 bg-slate-950/60 text-sm font-medium text-white">
             <Spinner className="size-5" />
@@ -476,6 +489,24 @@ export function ScannerApp({ scanner, contacts }: Props) {
             </button>
           ) : null}
 
+          {noQrStats && noQrStats.expected > 0 && !practice ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setScreen("noqr");
+              }}
+              className="flex min-h-14 w-full items-center gap-3 border border-amber-300 bg-white/90 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <EnvelopeIcon className="size-5 shrink-0 text-amber-600" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold text-slate-900">{T("noQrButton")}</span>
+                <span className="block text-xs text-slate-500 tabular-nums">{T("guestsCount", { inside: noQrStats.inside, total: noQrStats.expected })}</span>
+              </span>
+              <ChevronRightIcon className="size-5 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
+          ) : null}
+
           {error ? (
             <Callout tone="danger" icon={ExclamationTriangleIcon} role="alert">
               <p className="flex items-start justify-between gap-3">
@@ -527,6 +558,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
         label={label}
         isLead={isLead}
         guests={!!guestStats && guestStats.expected > 0 && !practice}
+        noQr={!!noQrStats && noQrStats.expected > 0 && !practice}
         sound={sound}
         practice={practice}
         onSound={toggleSound}
@@ -556,6 +588,7 @@ function Menu({
   label,
   isLead,
   guests,
+  noQr,
   sound,
   practice,
   onSound,
@@ -568,6 +601,7 @@ function Menu({
   label: string;
   isLead: boolean;
   guests: boolean;
+  noQr: boolean;
   sound: boolean;
   practice: boolean;
   onSound: () => void;
@@ -578,6 +612,7 @@ function Menu({
   const T = useT();
   const items: { key: TextKey; icon: typeof CheckIcon; onClick: () => void; hint?: string }[] = [
     ...(guests ? [{ key: "guestsButton" as TextKey, icon: StarIcon, onClick: () => go("guests") }] : []),
+    ...(noQr ? [{ key: "noQrButton" as TextKey, icon: EnvelopeIcon, onClick: () => go("noqr") }] : []),
     { key: "mMyStats", icon: ChartBarIcon, onClick: () => go("mystats") },
     ...(isLead ? [{ key: "mTeam" as TextKey, icon: UserGroupIcon, onClick: () => go("team") }] : []),
     { key: "mSelftest", icon: WrenchScrewdriverIcon, onClick: () => go("selftest") },

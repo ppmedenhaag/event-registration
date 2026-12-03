@@ -21,7 +21,7 @@ import {
 import type { EventRow } from "../app/lib/db.server";
 import { MAP_TEXT, MEDIA_TEXT, REMINDER_VARIANTS, eventReminderEmail, guestInvitationEmail } from "../app/lib/email/event-reminder";
 import { reminderNeedsAttention, shortDeliveryDetail } from "../app/lib/delivery-text";
-import { listNoQrForScanner, lookupByName } from "../app/lib/checkin.server";
+import { listNoQrForScanner, lookupByName, noQrCounts } from "../app/lib/checkin.server";
 import { recordResendEvent, svixSignature, verifyWebhook } from "../app/lib/email/resend-webhook.server";
 import type { Attachment } from "../app/lib/email/send.server";
 import { deleteRegistration } from "../app/lib/payments.server";
@@ -594,6 +594,7 @@ describe("email issues: report, WhatsApp panel and scanner name list", () => {
     const groups = await listNoQrForScanner(db, event.id, NOW);
     expect(groups.map((g) => g.org).sort()).toEqual([bounced.name, delayed.name, failed.name, silentOld.name].sort());
     expect(groups.every((g) => g.kind === "no_qr")).toBe(true);
+    expect(await noQrCounts(db, event.id, NOW)).toEqual({ expected: 5, inside: 0 }); // home-screen button of the scanner app
     expect(groups.find((g) => g.org === bounced.name)!.members.map((m) => m.name)).toEqual([bounced.name, `${bounced.name} anggota 2`]);
     // No email, phone or ticket code in the scanner payload.
     const json = JSON.stringify(groups);

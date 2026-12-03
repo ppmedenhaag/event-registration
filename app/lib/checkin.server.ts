@@ -862,6 +862,15 @@ export async function listNoQrForScanner(db: D1Database, eventId: number, now = 
   return [...groups.values()];
 }
 
+/** Counts for the "Peserta tanpa QR" button on the scanner home screen (sent with every heartbeat). */
+export async function noQrCounts(db: D1Database, eventId: number, now = new Date()) {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS expected, COALESCE(SUM(p.checked_in_at IS NOT NULL), 0) AS inside ${NO_QR_FROM}`)
+    .bind(REMINDER_CAMPAIGN, eventId, ...emailIssueBinds(now))
+    .first<{ expected: number; inside: number }>();
+  return { expected: row?.expected ?? 0, inside: row?.inside ?? 0 };
+}
+
 /**
  * A name tapped in the scanner's name list: an invited guest (lookupGuest) or a registrant from listNoQrForScanner,
  * whose ticket then goes through exactly the same rules as a scanned QR (lookupTicket). Anyone else = unknown.

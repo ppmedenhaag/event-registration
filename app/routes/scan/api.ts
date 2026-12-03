@@ -6,6 +6,7 @@ import {
   listGuestsForScanner,
   listNoQrForScanner,
   lookupByName,
+  noQrCounts,
   lookupTicket,
   parseDenyReason,
   recordDeny,
@@ -18,7 +19,7 @@ import { saveSelfTest } from "~/lib/scanners.server";
 import { json, requireScannerApi } from "~/lib/scanner-guard.server";
 
 /**
- * JSON API of the check-in app (resource route, no UI). GET: health, stats, me, team, guests. POST: pulse, lookup, guest, admit,
+ * JSON API of the check-in app (resource route, no UI). GET: health, stats, me, team, guests, noqr. POST: pulse, lookup, guest, admit,
  * deny, undo, escalate, selftest.
  * Every call needs a live scanner session; POSTs must be same-origin. Responses are never cached.
  */
@@ -36,12 +37,10 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     return json({ expected: s.expected, inside: s.inside, gate: gateState(event, new Date()) });
   }
   if (params.op === "me") return json({ ok: true, stats: await scannerStats(env.DB, event.id, scanner.id) });
-  // Name list (no QR): registrants whose reminder email did not arrive (3 Dec 2026) + invited guests (1 Dec 2026),
-  // full names for every scanner (user rulings).
-  if (params.op === "guests") {
-    const [noQr, guests] = await Promise.all([listNoQrForScanner(env.DB, event.id), listGuestsForScanner(env.DB, event.id)]);
-    return json({ ok: true, groups: [...noQr, ...guests] });
-  }
+  // Name lists, full names for every scanner (user rulings), each on its own screen:
+  // invited guests (1 Dec 2026) and registrants whose reminder email did not arrive (3 Dec 2026).
+  if (params.op === "guests") return json({ ok: true, groups: await listGuestsForScanner(env.DB, event.id) });
+  if (params.op === "noqr") return json({ ok: true, groups: await listNoQrForScanner(env.DB, event.id) });
   if (params.op === "team") {
     // Team progress and phone status are for team leads only.
     if (scanner.role !== "lead") return json({ error: "forbidden" }, 403);
@@ -73,9 +72,13 @@ export async function action({ request, params }: Route.ActionArgs) {
       // Heartbeat every ~20 s: records this phone's state and returns the numbers the home screen shows.
       const state = isReportedState(b.state) ? b.state : "idle";
       await touchScannerSession(env.DB, scanner, state);
-      const [stats, mine] = await Promise.all([checkinStats(env.DB, event.id), myTotals(env.DB, event.id, scanner.id)]);
+      const [stats, mine, noQr] = await Promise.all([
+        checkinStats(env.DB, event.id),
+        myTotals(env.DB, event.id, scanner.id),
+        noQrCounts(env.DB, event.id),
+      ]);
       const lead = scanner.role === "lead" ? leadSummary(await teamOverview(env.DB, event, new Date())) : null;
-      return json({ ok: true, expected: stats.expected, inside: stats.inside, guests: stats.guests, gate: gateState(event, new Date()), mine, lead });
+      return json({ ok: true, expected: stats.expected, inside: stats.inside, guests: stats.guests, noQr, gate: gateState(event, new Date()), mine, lead });
     }
     case "lookup": {
       const result = await lookupTicket(env.DB, event, scanner, str(b.code, 80));
