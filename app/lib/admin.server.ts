@@ -232,6 +232,20 @@ export async function emailLogFor(db: D1Database, registrationId: string) {
   return results;
 }
 
+/**
+ * Ticket of one participant for the admin "QR untuk WhatsApp" view: only a VALID ticket (accepted online registration,
+ * accepted participant with a code). Anything else (deleted, rejected, removed, manual guest) = null -> 404.
+ */
+export async function adminTicket(db: D1Database, registrationId: string, participantId: string) {
+  return db
+    .prepare(
+      `SELECT p.qr_token, p.position, p.full_name FROM participants p JOIN registrations r ON r.id = p.registration_id
+       WHERE p.id = ? AND r.id = ? AND r.source = 'online' AND r.status = 'accepted' AND p.status = 'accepted' AND p.qr_token IS NOT NULL`,
+    )
+    .bind(participantId, registrationId)
+    .first<{ qr_token: string; position: number; full_name: string }>();
+}
+
 export async function auditFor(db: D1Database, target: string) {
   const { results } = await db
     .prepare("SELECT * FROM audit_log WHERE target = ? ORDER BY id DESC LIMIT 50")

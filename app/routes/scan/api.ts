@@ -4,7 +4,8 @@ import {
   checkinStats,
   gateState,
   listGuestsForScanner,
-  lookupGuest,
+  listNoQrForScanner,
+  lookupByName,
   lookupTicket,
   parseDenyReason,
   recordDeny,
@@ -35,8 +36,12 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     return json({ expected: s.expected, inside: s.inside, gate: gateState(event, new Date()) });
   }
   if (params.op === "me") return json({ ok: true, stats: await scannerStats(env.DB, event.id, scanner.id) });
-  // Invited guests (no QR): organisation + full names for every scanner (user ruling 1 Dec 2026).
-  if (params.op === "guests") return json({ ok: true, groups: await listGuestsForScanner(env.DB, event.id) });
+  // Name list (no QR): registrants whose reminder email did not arrive (3 Dec 2026) + invited guests (1 Dec 2026),
+  // full names for every scanner (user rulings).
+  if (params.op === "guests") {
+    const [noQr, guests] = await Promise.all([listNoQrForScanner(env.DB, event.id), listGuestsForScanner(env.DB, event.id)]);
+    return json({ ok: true, groups: [...noQr, ...guests] });
+  }
   if (params.op === "team") {
     // Team progress and phone status are for team leads only.
     if (scanner.role !== "lead") return json({ error: "forbidden" }, 403);
@@ -78,10 +83,12 @@ export async function action({ request, params }: Route.ActionArgs) {
       return json({ ok: true, result });
     }
     case "guest": {
-      // An invited guest tapped in the guest list: same verdict screen as a scanned ticket.
+      // A name tapped in the name list (invited guest or registrant without the email): same verdict screen as a scanned ticket.
       const participantId = str(b.participantId, 64);
       if (!participantId) return json({ error: "bad_request" }, 400);
-      return json({ ok: true, result: await lookupGuest(env.DB, event, scanner, participantId) });
+      const result = await lookupByName(env.DB, event, scanner, participantId);
+      if ("rateLimited" in result) return json({ error: "rate_limited" }, 429);
+      return json({ ok: true, result });
     }
     case "admit": {
       const ids = Array.isArray(b.participantIds) ? b.participantIds.map((x) => str(x, 64)) : [];

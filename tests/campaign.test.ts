@@ -12,18 +12,23 @@ import {
   resendForRegistration,
   retryFailed,
   saveTestRecipients,
+  sendGuestEmails,
   sendNext,
   sendTestEmails,
   setCampaignPaused,
   sweepCampaign,
 } from "../app/lib/campaigns.server";
 import type { EventRow } from "../app/lib/db.server";
-import { MAP_TEXT, MEDIA_TEXT, REMINDER_VARIANTS, eventReminderEmail } from "../app/lib/email/event-reminder";
-import { shortDeliveryDetail } from "../app/lib/delivery-text";
+import { MAP_TEXT, MEDIA_TEXT, REMINDER_VARIANTS, eventReminderEmail, guestInvitationEmail } from "../app/lib/email/event-reminder";
+import { reminderNeedsAttention, shortDeliveryDetail } from "../app/lib/delivery-text";
+import { listNoQrForScanner, lookupByName } from "../app/lib/checkin.server";
 import { recordResendEvent, svixSignature, verifyWebhook } from "../app/lib/email/resend-webhook.server";
 import type { Attachment } from "../app/lib/email/send.server";
 import { deleteRegistration } from "../app/lib/payments.server";
-import { emailCfg, resetDb, startDb } from "./helpers";
+import { adminTicket } from "../app/lib/admin.server";
+import { qrPng } from "../app/lib/qr";
+import { qrFileName, whatsappLink, whatsappQrMessage } from "../app/lib/whatsapp-share";
+import { decodeQrPng, emailCfg, resetDb, startDb } from "./helpers";
 
 // Final reminder campaign (pengingat akhir): test sends, approval, waves, sending, resend, catch-up, delete paths.
 
@@ -365,6 +370,68 @@ describe("Resend webhook (bounces)", () => {
   });
 });
 
+describe("invited-guest email (tamu undangan)", () => {
+  it("is generic: no name, no QR code, asks for name + organisation, QR rule replaced", () => {
+    const { subject, html, text } = guestInvitationEmail({
+      event,
+      calendar: { google: "https://calendar.google.com/x", outlook: "https://outlook.live.com/x" },
+      contact: "event@ppmedenhaag.nl",
+      images: { poster: "https://x/poster.jpg", map: null, mapFull: null },
+    });
+    expect(subject).toBe("Informasi Tamu Undangan: Kajian bersama dr. Contoh Pembicara – Sabtu, 5 Desember 2026");
+    expect(html).toContain("Yth. Bapak/Ibu tamu undangan,");
+    expect(html).toContain("Untuk perwakilan organisasi");
+    expect(html).toContain("Tamu undangan tidak memerlukan kode QR.");
+    expect(html).toContain("Sebutkan nama lengkap dan nama organisasi");
+    expect(html).toContain("disiarkan langsung");
+    expect(html).toContain("tram 16 arah Wateringen");
+    expect(html).toContain("Gelang akses");
+    expect(html).not.toContain("cid:qr");
+    expect(html).not.toContain("Siapkan kode QR");
+    expect(html).not.toContain("Kode QR Peserta");
+    expect(html).not.toContain("Ahmad Contoh");
+    expect(html).not.toContain("TES &middot;");
+    expect(html.length).toBeLessThan(102_000);
+    expect(text).toContain("Tamu undangan tidak memerlukan kode QR.");
+    expect(text).not.toContain("Siapkan kode QR");
+    // Capacity almost full: changing names / fewer guests yes, more guests no (HTML and plain text).
+    expect(html).toContain("<strong>penambahan jumlah tamu</strong>");
+    expect(text).toContain("penggantian nama atau pengurangan jumlah tamu masih dapat kami bantu");
+  });
+
+  it("sends the same generic email to the given panitia, tracks nothing per address, calendar line for guests", async () => {
+    await addReg(true);
+    const bad = await sendGuestEmails(db, cfg, event, ADMIN, "a@example.org\nnot-an-address");
+    expect(bad.ok).toBe(false);
+    const res = await sendGuestEmails(db, cfg, event, ADMIN, "a@example.org, b@example.org");
+    expect(res).toMatchObject({ ok: true });
+    const mails = await outbox();
+    expect(mails.map((m) => m.kind)).toEqual(["guest_invitation", "guest_invitation"]);
+    expect(mails[0].subject.startsWith("Informasi Tamu Undangan:")).toBe(true);
+    const atts = JSON.parse(mails[0].attachments_json) as Attachment[];
+    expect(atts.filter((a) => a.contentType === "image/png" && a.contentId?.startsWith("qr"))).toHaveLength(0);
+    const ics = Buffer.from(atts.find((a) => a.filename.endsWith(".ics"))!.contentBase64, "base64").toString().replace(/\r\n /g, "");
+    expect(ics).toContain("Tamu undangan: sebutkan nama lengkap");
+    expect(ics).not.toContain("Tunjukkan QR Code");
+    const rows = await db.prepare("SELECT COUNT(*) AS n FROM email_campaign_deliveries").first<{ n: number }>();
+    expect(rows!.n).toBe(0);
+    const audit = await db.prepare("SELECT detail FROM audit_log WHERE action = 'campaign.guest_send'").first<{ detail: string }>();
+    expect(JSON.parse(audit!.detail)).toMatchObject({ sent: 2, failed: 0 });
+    expect(audit!.detail).not.toContain("@");
+  });
+
+  it("leaves the registrants' calendar line unchanged", async () => {
+    await addReg(true);
+    await approve();
+    await queueWave(db, ADMIN, "member");
+    await sendNext(db, cfg);
+    const [mail] = await outbox();
+    const atts = JSON.parse(mail.attachments_json) as Attachment[];
+    const ics = Buffer.from(atts.find((a) => a.filename.endsWith(".ics"))!.contentBase64, "base64").toString().replace(/\r\n /g, "");
+    expect(ics).toContain("Tunjukkan QR Code");
+  });
+});
+
 describe("delivery list (Daftar pengiriman)", () => {
   it("lists every eligible registration once with its state, and leaves invited guests out", async () => {
     const sent = await addReg(true, ["dewasa", "anak"]);
@@ -431,5 +498,130 @@ describe("resend, catch-up and delete", () => {
       .bind(reg.id)
       .first<{ d: number; t: number }>();
     expect(left).toEqual({ d: 0, t: 0 });
+  });
+});
+
+describe("QR untuk WhatsApp (admin registration page)", () => {
+  it("serves a ticket only for a valid ticket of that registration", async () => {
+    const reg = await addReg(false, ["dewasa", "anak"]);
+    const other = await addReg(false, ["dewasa"]);
+    const guest = await addReg(false, ["dewasa"], { source: "manual" });
+    const rejected = await addReg(true, ["dewasa"], { status: "rejected_membership" });
+
+    const t = await adminTicket(db, reg.id, `${reg.id}p2`);
+    expect(t).toMatchObject({ position: 2, qr_token: expect.stringMatching(/^TICKET\d+X2/) });
+    expect(decodeQrPng(await qrPng(t!.qr_token, { scale: 10 }))).toBe(t!.qr_token);
+
+    expect(await adminTicket(db, other.id, `${reg.id}p1`)).toBeNull(); // participant of another registration
+    expect(await adminTicket(db, guest.id, `${guest.id}p1`)).toBeNull(); // invited guest: no ticket
+    expect(await adminTicket(db, rejected.id, `${rejected.id}p1`)).toBeNull();
+    await db.prepare("UPDATE participants SET qr_token = NULL WHERE id = ?").bind(`${reg.id}p1`).run();
+    expect(await adminTicket(db, reg.id, `${reg.id}p1`)).toBeNull();
+  });
+
+  it("builds the chat link and the message", () => {
+    expect(whatsappLink("+31 6 1234 5678")).toBe("https://wa.me/31612345678");
+    expect(whatsappLink("0031612345678")).toBe("https://wa.me/31612345678");
+    expect(whatsappLink("0612345678")).toBe("https://wa.me/31612345678");
+    expect(whatsappLink("+62 812 3456 7890", "a b")).toBe("https://wa.me/6281234567890?text=a%20b");
+    expect(whatsappLink("0812345678901")).toBeNull(); // no country code, not a Dutch mobile
+    expect(whatsappLink(null)).toBeNull();
+
+    const message = whatsappQrMessage({
+      registrantName: "Pendaftar Uji",
+      event: {
+        title: "Kajian Uji",
+        speaker: "dr. Contoh Pembicara, MKM.",
+        dateLong: "Sabtu, 5 Desember 2026",
+        opens: "08.00",
+        programmeStart: "09.00",
+        place: "Masjid Uji, Jalan Uji 1",
+      },
+      tickets: [
+        { position: 1, full_name: "Pendaftar Uji", age_group: "dewasa" },
+        { position: 2, full_name: "Anak Uji", age_group: "anak" },
+        { position: 3, full_name: "Bayi Uji", age_group: "balita" },
+      ],
+      contact: "event@example.org",
+      emailProblem: true,
+    });
+    expect(message).toContain("*Kajian bersama dr. Contoh Pembicara*");
+    expect(message).toContain("Email kami tidak dapat terkirim");
+    expect(message).toContain("1. Pendaftar Uji (Dewasa), gelang biru");
+    expect(message).toContain("2. Anak Uji (Anak), gelang oranye");
+    expect(message).toContain("3. Bayi Uji (Balita)\n");
+    expect(message).toContain("*Kode QR (3 gambar, 1 per peserta):*");
+    expect(message).not.toContain("TICKET");
+
+    expect(qrFileName({ position: 2, full_name: "Siti 'Ã'ishah Rahmán" })).toBe("QR-2-Siti-A-ishah-Rahman.png");
+  });
+});
+
+describe("email issues: report, WhatsApp panel and scanner name list", () => {
+  const NOW = new Date("2026-12-04T12:00:00.000Z");
+  const ago = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+  async function delivery(regId: string, d: { status: string; delivery_status?: string | null; sent_at?: string | null; attempts?: number }) {
+    await db
+      .prepare(
+        `INSERT INTO email_campaign_deliveries (id, campaign_id, registration_id, wave, variant, version, status, attempts, send_count, sent_at, delivery_status, queued_by, queued_at, updated_at)
+         VALUES (?, 'pengingat-akhir-2026', ?, 'member', 'a', 'v1', ?, ?, 1, ?, ?, 'admin@test', ?, ?)`,
+      )
+      .bind(`del-${regId}`, regId, d.status, d.attempts ?? 1, d.sent_at ?? null, d.delivery_status ?? null, ago(300), ago(300))
+      .run();
+  }
+  async function scannerId(email = "petugas@example.org") {
+    const row = await db
+      .prepare("INSERT INTO scanners (email, name, role, added_by, added_at) VALUES (?, 'Petugas', 'scanner', 'test', ?) RETURNING id")
+      .bind(email, NOW.toISOString())
+      .first<{ id: number }>();
+    return { id: row!.id, email, name: "Petugas", role: "scanner" as const, participantId: null, deviceLabel: "test" };
+  }
+
+  it("lists only registrants whose email did not (verifiably) arrive, and checks them in like a scanned ticket", async () => {
+    const delivered = await addReg(true);
+    const bounced = await addReg(true, ["dewasa", "anak"]);
+    const delayed = await addReg(false);
+    const silentOld = await addReg(false);
+    const silentNew = await addReg(false);
+    const failed = await addReg(true);
+    await delivery(delivered.id, { status: "sent", delivery_status: "delivered", sent_at: ago(200) });
+    await delivery(bounced.id, { status: "sent", delivery_status: "bounced", sent_at: ago(200) });
+    await delivery(delayed.id, { status: "sent", delivery_status: "delayed", sent_at: ago(200) });
+    await delivery(silentOld.id, { status: "sent", sent_at: ago(120) }); // no report after 2 h
+    await delivery(silentNew.id, { status: "sent", sent_at: ago(10) }); // too early to tell
+    await delivery(failed.id, { status: "failed", attempts: 5 });
+
+    const groups = await listNoQrForScanner(db, event.id, NOW);
+    expect(groups.map((g) => g.org).sort()).toEqual([bounced.name, delayed.name, failed.name, silentOld.name].sort());
+    expect(groups.every((g) => g.kind === "no_qr")).toBe(true);
+    expect(groups.find((g) => g.org === bounced.name)!.members.map((m) => m.name)).toEqual([bounced.name, `${bounced.name} anggota 2`]);
+    // No email, phone or ticket code in the scanner payload.
+    const json = JSON.stringify(groups);
+    expect(json).not.toContain("@");
+    expect(json).not.toContain("TICKET");
+
+    // Same rule in the page code (report / WhatsApp panel).
+    const rows = await campaignDeliveryList(db);
+    const flagged = rows.filter((r) => reminderNeedsAttention(r.state, r.sent_at, NOW)).map((r) => r.registration_id);
+    expect(flagged.sort()).toEqual([bounced.id, delayed.id, failed.id, silentOld.id].sort());
+
+    // Tapping a listed name = the normal ticket verdict; a registrant who is not listed is unknown by name.
+    await db.prepare("UPDATE events SET checkin_enabled = 1, checkin_opens_at = NULL, checkin_closes_at = NULL").run();
+    const ev = (await db.prepare("SELECT * FROM events LIMIT 1").first<EventRow>())!;
+    const door = new Date(Date.parse(ev.starts_at) - 30 * 60_000);
+    const s = await scannerId();
+    // Real ticket format (Crockford base32) so the ticket rules accept the code.
+    for (const [i, code] of ["0123456789ABCDEFGHJKMNPQRS", "1123456789ABCDEFGHJKMNPQRS"].entries()) {
+      await db.prepare("UPDATE participants SET qr_token = ? WHERE id = ?").bind(code, `${bounced.id}p${i + 1}`).run();
+    }
+    expect(await lookupByName(db, ev, s, `${bounced.id}p2`, door)).toMatchObject({ verdict: "green", total: 2 });
+    expect(await lookupByName(db, ev, s, `${delivered.id}p1`, door)).toMatchObject({ verdict: "red", reason: "unknown_code" });
+    // Own registration is refused like a scanned ticket.
+    const own = await scannerId(bounced.email);
+    expect(await lookupByName(db, ev, own, `${bounced.id}p1`, door)).toMatchObject({ verdict: "red", reason: "own_ticket" });
+
+    // A resend that gets delivered takes the registration off the list.
+    await db.prepare("UPDATE email_campaign_deliveries SET delivery_status = 'delivered' WHERE registration_id = ?").bind(bounced.id).run();
+    expect((await listNoQrForScanner(db, event.id, NOW)).map((g) => g.org)).not.toContain(bounced.name);
   });
 });

@@ -26,12 +26,17 @@ import { buttonClass } from "~/components/ui";
 import { handleAdminIntent } from "~/lib/admin-actions.server";
 import { adminEmailContext } from "~/lib/admin-context";
 import { auditFor, emailLogFor } from "~/lib/admin.server";
-import { campaignStatusFor } from "~/lib/campaigns.server";
-import { shortDeliveryDetail } from "~/lib/delivery-text";
+import { CAMPAIGN_MAX_ATTEMPTS, campaignStatusFor } from "~/lib/campaigns.server";
+import { emailConfig } from "~/lib/config.server";
+import { reminderNeedsAttention, reminderState, shortDeliveryDetail } from "~/lib/delivery-text";
+import { locationText } from "~/lib/email/calendar";
+import { REMINDER, wristbandFor } from "~/lib/email/event-reminder-content";
+import { whatsappLink, whatsappQrMessage } from "~/lib/whatsapp-share";
+import { WhatsAppQrPanel } from "~/components/WhatsAppQrPanel";
 import { getEventById, getParticipants, getRegistration } from "~/lib/db.server";
 import { quotaSummary } from "~/lib/registration.server";
 import { getAppEnv } from "~/lib/env.server";
-import { AGE_GROUP_SHORT, GENDER_LABEL, formatDateTime, formatEuro } from "~/lib/format";
+import { AGE_GROUP_SHORT, EVENT_TZ, GENDER_LABEL, formatDateTime, formatEuro, formatTime } from "~/lib/format";
 
 export async function loader({ params }: Route.LoaderArgs) {
   const env = getAppEnv();
@@ -50,7 +55,87 @@ export async function loader({ params }: Route.LoaderArgs) {
   const nowIso = new Date().toISOString();
   const effectiveStatus =
     reg.status === "pending_payment" && reg.pay_deadline && reg.pay_deadline <= nowIso ? "expired" : reg.status;
-  return { reg, participants, emails, audit, reminder, effectiveStatus, convert, canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment" };
+  return {
+    reg,
+    participants,
+    emails,
+    audit,
+    reminder,
+    effectiveStatus,
+    convert,
+    canConfirm: reg.status === "pending_payment" && effectiveStatus === "pending_payment",
+    whatsappQr: await whatsappQrData(env, reg, participants, emails, reminder),
+  };
+}
+
+/**
+ * "QR untuk WhatsApp" panel data: only for an accepted online registration with valid tickets. emailProblem = the
+ * reminder bounced / was marked spam / failed / is stuck, or the QR confirmation email failed.
+ */
+async function whatsappQrData(
+  env: ReturnType<typeof getAppEnv>,
+  reg: NonNullable<Awaited<ReturnType<typeof getRegistration>>>,
+  participants: Awaited<ReturnType<typeof getParticipants>>,
+  emails: Awaited<ReturnType<typeof emailLogFor>>,
+  reminder: Awaited<ReturnType<typeof campaignStatusFor>>,
+) {
+  if (reg.source !== "online" || reg.status !== "accepted") return null;
+  const tickets = participants
+    .filter((p) => p.status === "accepted" && p.qr_token)
+    .map((p) => {
+      const band = wristbandFor(p.age_group);
+      return {
+        id: p.id,
+        position: p.position,
+        full_name: p.full_name,
+        age_group: p.age_group,
+        band: band ? { name: band.name, color: band.color } : null,
+      };
+    });
+  if (tickets.length === 0) return null;
+  const event = await getEventById(env.DB, reg.event_id);
+  if (!event) return null;
+  const state = reminder ? reminderState(reminder, CAMPAIGN_MAX_ATTEMPTS) : "belum";
+  const attention = reminderNeedsAttention(state, reminder?.sent_at ?? null, new Date());
+  const failedConfirmation = emails.find((e) => e.kind === "confirmation" && e.status === "failed");
+  const reason = (error: string | null | undefined) => (error ? `: ${error}` : ".");
+  const problemText = !attention
+    ? failedConfirmation
+      ? `Email QR (konfirmasi) gagal dikirim${reason(failedConfirmation.last_error)}`
+      : null
+    : state === "bounce"
+      ? `Email pengingat bounce: ${shortDeliveryDetail(reminder?.delivery_detail)}`
+      : state === "spam"
+        ? "Email pengingat ditandai spam oleh penerima."
+        : state === "tertunda"
+          ? "Email pengingat tertunda: server email penerima belum menerimanya."
+          : state === "gagal" || state === "macet"
+            ? `Email pengingat gagal dikirim${reason(reminder?.last_error)}`
+            : "Email pengingat terkirim, tetapi tidak ada laporan bahwa email sampai.";
+  const emailProblem = problemText !== null;
+  // Bounce/spam/failed = certainly not received; delayed / no report = maybe not.
+  const problemTone: "danger" | "warning" = state === "tertunda" || state === "terkirim" ? "warning" : "danger";
+  const message = whatsappQrMessage({
+    registrantName: reg.registrant_name,
+    event: {
+      title: event.title,
+      speaker: event.speaker,
+      dateLong: new Intl.DateTimeFormat("id-ID", {
+        timeZone: EVENT_TZ,
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }).format(new Date(event.starts_at)),
+      opens: formatTime(event.starts_at),
+      programmeStart: REMINDER.programmeStart,
+      place: locationText(event) || null,
+    },
+    tickets,
+    contact: emailConfig(env).replyTo,
+    emailProblem,
+  });
+  return { tickets, message, waHref: whatsappLink(reg.whatsapp, message), emailProblem, problemText, problemTone };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
@@ -70,7 +155,7 @@ const EMAIL_LABEL: Record<string, string> = {
 };
 
 export default function RegistrationDetail({ loaderData }: Route.ComponentProps) {
-  const { reg, participants, emails, audit, reminder, effectiveStatus, convert, canConfirm } = loaderData;
+  const { reg, participants, emails, audit, reminder, effectiveStatus, convert, canConfirm, whatsappQr } = loaderData;
   const [showTickets, setShowTickets] = useState(false);
 
   return (
@@ -385,6 +470,19 @@ export default function RegistrationDetail({ loaderData }: Route.ComponentProps)
             ))}
           </ul>
         </Panel>
+
+        {whatsappQr ? (
+          <WhatsAppQrPanel
+            registrationId={reg.id}
+            tickets={whatsappQr.tickets}
+            message={whatsappQr.message}
+            waHref={whatsappQr.waHref}
+            whatsapp={reg.whatsapp}
+            emailProblem={whatsappQr.emailProblem}
+            problemText={whatsappQr.problemText}
+            problemTone={whatsappQr.problemTone}
+          />
+        ) : null}
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Panel title="Email" icon={EnvelopeIcon}>

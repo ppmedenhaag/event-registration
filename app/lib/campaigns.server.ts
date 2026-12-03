@@ -12,11 +12,13 @@
 // - No names or addresses in the audit log; counts only.
 
 import { auditStatement, getEventById, type EventRow } from "./db.server";
-import { reminderState, type ReminderState } from "./delivery-text";
+import { REMINDER_CAMPAIGN, REMINDER_MAX_ATTEMPTS, reminderState, type ReminderState } from "./delivery-text";
 import { calendarLinks, icsAttachment } from "./email/calendar";
+import { GUEST } from "./email/event-reminder-content";
 import {
   MAP_TEXT,
   eventReminderEmail,
+  guestInvitationEmail,
   isReminderVariant,
   REMINDER_VARIANTS,
   type ReminderImages,
@@ -26,8 +28,8 @@ import { transport, type Attachment, type EmailConfig, type OutgoingEmail } from
 import { bytesToBase64 } from "./png";
 import { qrPng } from "./qr";
 
-export const REMINDER_CAMPAIGN_ID = "pengingat-akhir-2026";
-export const CAMPAIGN_MAX_ATTEMPTS = 5;
+export const REMINDER_CAMPAIGN_ID = REMINDER_CAMPAIGN;
+export const CAMPAIGN_MAX_ATTEMPTS = REMINDER_MAX_ATTEMPTS;
 export const CAMPAIGN_LEASE_MS = 60_000;
 export const PILOT_SIZE = 5;
 export const MAX_TEST_ADDRESSES = 10;
@@ -222,6 +224,61 @@ export async function buildReminderEmail(
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const newId = () => crypto.randomUUID().replace(/-/g, "");
+
+// ------------------------------------------------------------------------------------------------ invited guests
+
+/** The generic invited-guest email: images like the reminder, calendar entry with the guest check-in line, no QR. */
+export async function buildGuestEmail(cfg: EmailConfig, event: EventRow, now = new Date()): Promise<Omit<OutgoingEmail, "to">> {
+  const calendarOpts = { checkinNote: GUEST.calendarNote };
+  const { images, attachments } = await reminderImages(cfg);
+  const { subject, html, text } = guestInvitationEmail({
+    event,
+    calendar: calendarLinks(event, calendarOpts),
+    contact: cfg.replyTo,
+    origin: cfg.assetUrl ?? cfg.publicUrl,
+    images,
+  });
+  return { subject, html, text, attachments: [...attachments, icsAttachment(event, now, 1, calendarOpts)] };
+}
+
+/**
+ * Send the invited-guest email to a few panitia addresses (they forward it to the organisations). Deliberately NOT
+ * tracked in the campaign tables: generic content, no registration behind it. Only an audit line with counts.
+ * Each click sends again (fresh idempotency key). Same mode as the test sends (EMAIL_TEST_MODE locally).
+ */
+export async function sendGuestEmails(
+  db: D1Database,
+  baseCfg: EmailConfig,
+  event: EventRow,
+  actor: string,
+  rawAddresses: string,
+  now = new Date(),
+): Promise<Result & { results?: { address: string; ok: boolean; error?: string }[] }> {
+  const { ok: addresses, bad } = parseAddresses(rawAddresses);
+  if (bad.length) return { ok: false, message: `Alamat tidak valid: ${bad.join(", ")}` };
+  if (addresses.length === 0) return { ok: false, message: "Isi minimal satu alamat." };
+  if (addresses.length > MAX_TEST_ADDRESSES) return { ok: false, message: `Maksimal ${MAX_TEST_ADDRESSES} alamat sekaligus.` };
+  const cfg: EmailConfig = { ...baseCfg, mode: baseCfg.testMode ?? baseCfg.mode };
+  const mail = await buildGuestEmail(cfg, event, now);
+  const batch = newId();
+  const results: { address: string; ok: boolean; error?: string }[] = [];
+  for (const address of addresses) {
+    try {
+      await transport(db, cfg, { ...mail, to: address }, { registrationId: null, kind: "guest_invitation", idempotencyKey: `guest:${batch}:${address}` });
+      results.push({ address, ok: true });
+    } catch (err) {
+      results.push({ address, ok: false, error: String((err as Error)?.message ?? err).slice(0, 300) });
+    }
+    if (cfg.mode === "resend") await sleep(SEND_GAP_MS);
+  }
+  const sent = results.filter((x) => x.ok).length;
+  const failed = results.length - sent;
+  await auditStatement(db, actor, "campaign.guest_send", REMINDER_CAMPAIGN_ID, { sent, failed, mode: cfg.mode }, now.toISOString()).run();
+  const where = cfg.mode === "log" ? " (mode log: lihat Outbox email)" : "";
+  return failed
+    ? { ok: false, results, message: `${sent} terkirim, ${failed} gagal: ${results.find((x) => !x.ok)?.error}` }
+    : { ok: true, results, message: `Email tamu undangan terkirim ke ${sent} alamat${where}.` };
+}
 
 // ------------------------------------------------------------------------------------------------ test sends
 
@@ -805,7 +862,7 @@ export async function campaignDeliveryList(db: D1Database): Promise<DeliveryList
 export async function campaignStatusFor(db: D1Database, registrationId: string) {
   return db
     .prepare(
-      `SELECT d.status, d.sent_at, d.send_count, d.last_error, d.variant, d.delivery_status, d.delivery_detail,
+      `SELECT d.status, d.sent_at, d.send_count, d.attempts, d.last_error, d.variant, d.delivery_status, d.delivery_detail,
          (SELECT COUNT(*) FROM email_campaign_tickets t WHERE t.delivery_id = d.id) AS tickets_sent,
          (SELECT COUNT(*) FROM participants p WHERE p.registration_id = d.registration_id AND p.status = 'accepted' AND p.qr_token IS NOT NULL) AS tickets_now,
          c.approved_version IS NOT NULL AS approved
@@ -817,6 +874,7 @@ export async function campaignStatusFor(db: D1Database, registrationId: string) 
       status: string | null;
       sent_at: string | null;
       send_count: number | null;
+      attempts: number | null;
       last_error: string | null;
       variant: string | null;
       delivery_status: string | null;
