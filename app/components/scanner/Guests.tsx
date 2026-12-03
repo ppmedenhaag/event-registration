@@ -9,36 +9,46 @@ import type { TextKey } from "~/lib/scanner-i18n";
 import { ScreenFrame } from "./Info";
 import { clock, useT } from "./lang";
 
+/** Texts per list: invited guests, or registrants whose reminder email did not arrive (separate screens, user ruling 3 Dec 2026). */
+const TEXTS = {
+  guest: { op: "guests", title: "guestsTitle", intro: "guestsIntro", search: "guestsSearch", empty: "guestsEmpty", noMatch: "guestsNoMatch" },
+  no_qr: { op: "noqr", title: "noQrTitle", intro: "noQrIntro", search: "noQrSearch", empty: "noQrEmpty", noMatch: "noQrNoMatch" },
+} as const satisfies Record<ScannerGuestGroup["kind"], { op: string } & Record<"title" | "intro" | "search" | "empty" | "noMatch", TextKey>>;
+
 /**
  * Invited guests have no QR code: the scanner searches the name, taps it and gets the normal verdict screen
  * (with the whole organisation as the group). Full names on purpose (user ruling 1 Dec 2026).
+ * The same screen lists registrants without their QR email (kind "no_qr", group = registrant): the tap runs the ticket rules.
  */
 export function GuestList({
+  kind = "guest",
   query,
   onQuery,
   onBack,
   onPick,
 }: {
+  kind?: ScannerGuestGroup["kind"];
   query: string;
   onQuery: (q: string) => void;
   onBack: () => void;
   onPick: (participantId: string) => void;
 }) {
   const T = useT();
+  const tx = TEXTS[kind];
   const [groups, setGroups] = useState<ScannerGuestGroup[] | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await api<{ groups: ScannerGuestGroup[] }>("guests");
+    const res = await api<{ groups: ScannerGuestGroup[] }>(tx.op);
     setLoading(false);
     if (res.ok) {
       setGroups(res.data.groups);
       setError(false);
     } else if (res.kind === "session") window.location.href = "/scan/login";
     else setError(true);
-  }, []);
+  }, [tx.op]);
 
   useEffect(() => {
     void load();
@@ -51,19 +61,19 @@ export function GuestList({
   const inside = all.filter((m) => m.insideAt).length;
 
   return (
-    <ScreenFrame title={T("guestsTitle")} onBack={onBack}>
+    <ScreenFrame title={T(tx.title)} onBack={onBack}>
       <div className="space-y-4">
-        <p className="text-[15px] leading-relaxed text-slate-600">{T("guestsIntro")}</p>
+        <p className="text-[15px] leading-relaxed text-slate-600">{T(tx.intro)}</p>
 
         <div className="flex items-center gap-2">
           <label className="relative block flex-1">
-            <span className="sr-only">{T("guestsSearch")}</span>
+            <span className="sr-only">{T(tx.search)}</span>
             <MagnifyingGlassIcon className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input
               type="search"
               value={query}
               onChange={(e) => onQuery(e.target.value)}
-              placeholder={T("guestsSearch")}
+              placeholder={T(tx.search)}
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
@@ -106,23 +116,17 @@ export function GuestList({
           </p>
         ) : null}
 
-        {groups && all.length === 0 ? <p className="text-sm text-slate-500">{T("guestsEmpty")}</p> : null}
+        {groups && all.length === 0 ? <p className="text-sm text-slate-500">{T(tx.empty)}</p> : null}
         {groups && all.length > 0 && shown.length === 0 ? (
-          <Callout tone="warning">{T("guestsNoMatch")}</Callout>
+          <Callout tone="warning">{T(tx.noMatch)}</Callout>
         ) : null}
 
-        {(["no_qr", "guest"] as const).map((kind) => {
-          const part = shown.filter((g) => g.kind === kind);
-          if (part.length === 0) return null;
-          return (
-            <div key={kind} className="space-y-6">
-              <h2 className={`-mb-3 text-xs font-semibold tracking-wide uppercase ${kind === "no_qr" ? "text-amber-700" : "text-slate-500"}`}>
-                {T(kind === "no_qr" ? "noQrSection" : "guestSection")}
-              </h2>
-              {part.map((g) => (
+        <div className="space-y-6">
+          {shown.map((g) => {
+            return (
               <section key={g.members[0].id}>
                 <div className="flex items-baseline justify-between gap-3 border-b border-slate-300 pb-1.5">
-                  <h3 className="min-w-0 truncate text-sm font-semibold tracking-wide text-brand-dark uppercase">{g.org}</h3>
+                  <h2 className="min-w-0 truncate text-sm font-semibold tracking-wide text-brand-dark uppercase">{g.org}</h2>
                   <span className="shrink-0 text-xs text-slate-500 tabular-nums">
                     {g.inside}/{g.total}
                   </span>
@@ -154,10 +158,9 @@ export function GuestList({
                   ))}
                 </ul>
               </section>
-              ))}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </ScreenFrame>
   );
