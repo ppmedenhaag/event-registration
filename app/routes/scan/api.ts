@@ -3,6 +3,7 @@ import {
   admitParticipants,
   checkinStats,
   gateState,
+  listAllForScanner,
   listGuestsForScanner,
   listNoQrForScanner,
   lookupByName,
@@ -19,8 +20,8 @@ import { saveSelfTest } from "~/lib/scanners.server";
 import { json, requireScannerApi } from "~/lib/scanner-guard.server";
 
 /**
- * JSON API of the check-in app (resource route, no UI). GET: health, stats, me, team, guests, noqr. POST: pulse, lookup, guest, admit,
- * deny, undo, escalate, selftest.
+ * JSON API of the check-in app (resource route, no UI). GET: health, stats, me, team, guests, noqr, search. POST: pulse, lookup,
+ * guest, admit, manual, deny, undo, escalate, selftest.
  * Every call needs a live scanner session; POSTs must be same-origin. Responses are never cached.
  */
 export async function loader({ request, params }: Route.LoaderArgs) {
@@ -41,6 +42,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   // invited guests (1 Dec 2026) and registrants whose reminder email did not arrive (3 Dec 2026).
   if (params.op === "guests") return json({ ok: true, groups: await listGuestsForScanner(env.DB, event.id) });
   if (params.op === "noqr") return json({ ok: true, groups: await listNoQrForScanner(env.DB, event.id) });
+  // Name search with check-in status, every scanner (user request 5 Dec 2026); only the lead may check in from it (POST manual).
+  if (params.op === "search") return json({ ok: true, groups: await listAllForScanner(env.DB, event.id) });
   if (params.op === "team") {
     // Team progress and phone status are for team leads only.
     if (scanner.role !== "lead") return json({ error: "forbidden" }, 403);
@@ -100,6 +103,14 @@ export async function action({ request, params }: Route.ActionArgs) {
         requestId: str(b.requestId, 64),
         override: b.override === true,
       });
+      if (!res.ok) return json({ error: "bad_request" }, 400);
+      return json({ ok: true, items: res.items });
+    }
+    case "manual": {
+      // Team lead only: check people in by hand from the name search (no QR), e.g. family members missed at another lane.
+      if (scanner.role !== "lead") return json({ error: "forbidden" }, 403);
+      const ids = Array.isArray(b.participantIds) ? b.participantIds.map((x) => str(x, 64)) : [];
+      const res = await admitParticipants(env.DB, event, scanner, { participantIds: ids, requestId: str(b.requestId, 64), manual: true });
       if (!res.ok) return json({ error: "bad_request" }, 400);
       return json({ ok: true, items: res.items });
     }

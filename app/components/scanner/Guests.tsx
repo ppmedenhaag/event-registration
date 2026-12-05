@@ -13,12 +13,15 @@ import { clock, useT } from "./lang";
 const TEXTS = {
   guest: { op: "guests", title: "guestsTitle", intro: "guestsIntro", search: "guestsSearch", empty: "guestsEmpty", noMatch: "guestsNoMatch" },
   no_qr: { op: "noqr", title: "noQrTitle", intro: "noQrIntro", search: "noQrSearch", empty: "noQrEmpty", noMatch: "noQrNoMatch" },
+  all: { op: "search", title: "searchTitle", intro: "searchIntro", search: "searchSearch", empty: "searchEmpty", noMatch: "searchNoMatch" },
 } as const satisfies Record<ScannerGuestGroup["kind"], { op: string } & Record<"title" | "intro" | "search" | "empty" | "noMatch", TextKey>>;
 
 /**
  * Invited guests have no QR code: the scanner searches the name, taps it and gets the normal verdict screen
  * (with the whole organisation as the group). Full names on purpose (user ruling 1 Dec 2026).
  * The same screen lists registrants without their QR email (kind "no_qr", group = registrant): the tap runs the ticket rules.
+ * Kind "all" is the name search over everybody (status only); with onManual (team lead) each person who is not inside yet
+ * gets a Check-in button, and a family gets "check in all" (whole family shown when one name matches).
  */
 export function GuestList({
   kind = "guest",
@@ -26,15 +29,23 @@ export function GuestList({
   onQuery,
   onBack,
   onPick,
+  onManual,
+  refreshKey = 0,
 }: {
   kind?: ScannerGuestGroup["kind"];
   query: string;
   onQuery: (q: string) => void;
   onBack: () => void;
-  onPick: (participantId: string) => void;
+  onPick?: (participantId: string) => void;
+  /** Team lead only (kind "all"): check these people in by hand; resolves when done (the list then reloads). */
+  onManual?: (participantIds: string[]) => Promise<void>;
+  /** Bump to reload the list (after a manual check-in or an undo). */
+  refreshKey?: number;
 }) {
   const T = useT();
   const tx = TEXTS[kind];
+  const searchAll = kind === "all";
+  const [pending, setPending] = useState<string[]>([]);
   const [groups, setGroups] = useState<ScannerGuestGroup[] | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -54,16 +65,32 @@ export function GuestList({
     void load();
     const id = setInterval(load, 30_000);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, refreshKey]);
 
-  const shown = useMemo(() => (groups ? matchGuests(groups, query) : []), [groups, query]);
+  // The search over everybody needs 2 letters (a list of ~400 names helps nobody), and shows the whole family of a match.
+  const tooShort = searchAll && query.trim().length < 2;
+  const shown = useMemo(() => {
+    if (!groups || tooShort) return [];
+    const hits = matchGuests(groups, query);
+    if (!searchAll) return hits;
+    const byMember = new Map(groups.flatMap((g) => g.members.map((m) => [m.id, g] as const)));
+    return hits.map((h) => ({ ...h, members: byMember.get(h.members[0].id)?.members ?? h.members }));
+  }, [groups, query, tooShort, searchAll]);
+
+  async function manual(ids: string[]) {
+    if (!onManual || ids.length === 0 || pending.length) return;
+    setPending(ids);
+    await onManual(ids);
+    setPending([]);
+    await load();
+  }
   const all = groups?.flatMap((g) => g.members) ?? [];
   const inside = all.filter((m) => m.insideAt).length;
 
   return (
     <ScreenFrame title={T(tx.title)} onBack={onBack}>
       <div className="space-y-4">
-        <p className="text-[15px] leading-relaxed text-slate-600">{T(tx.intro)}</p>
+        <p className="text-[15px] leading-relaxed text-slate-600">{T(searchAll && onManual ? "searchIntroLead" : tx.intro)}</p>
 
         <div className="flex items-center gap-2">
           <label className="relative block flex-1">
@@ -74,6 +101,7 @@ export function GuestList({
               value={query}
               onChange={(e) => onQuery(e.target.value)}
               placeholder={T(tx.search)}
+              autoFocus={searchAll}
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
@@ -117,12 +145,73 @@ export function GuestList({
         ) : null}
 
         {groups && all.length === 0 ? <p className="text-sm text-slate-500">{T(tx.empty)}</p> : null}
-        {groups && all.length > 0 && shown.length === 0 ? (
+        {groups && all.length > 0 && tooShort ? <p className="text-sm text-slate-500">{T("searchTypeMore")}</p> : null}
+        {groups && all.length > 0 && !tooShort && shown.length === 0 ? (
           <Callout tone="warning">{T(tx.noMatch)}</Callout>
         ) : null}
 
         <div className="space-y-6">
           {shown.map((g) => {
+            const waiting = g.members.filter((m) => !m.insideAt).map((m) => m.id);
+            if (searchAll) {
+              return (
+                <section key={g.members[0].id}>
+                  <div className="flex items-center justify-between gap-3 border-b border-slate-300 pb-1.5">
+                    <h2 className="min-w-0 truncate text-sm font-semibold tracking-wide text-brand-dark uppercase">{g.org}</h2>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {g.inside}/{g.total}
+                      </span>
+                      {onManual && waiting.length > 1 ? (
+                        <button
+                          type="button"
+                          onClick={() => void manual(waiting)}
+                          disabled={pending.length > 0}
+                          className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-brand-200 bg-white px-2.5 text-xs font-semibold text-brand-dark hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60"
+                        >
+                          {T("manualCheckinAll", { n: waiting.length })}
+                        </button>
+                      ) : null}
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-slate-200 border-b border-slate-200">
+                    {g.members.map((m) => (
+                      <li key={m.id} className="flex min-h-14 items-center gap-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <p className={`text-base leading-snug break-words ${m.insideAt ? "text-slate-600" : "font-semibold text-slate-900"}`}>{m.name}</p>
+                          <p className="text-xs text-slate-500">
+                            {T(`age_${m.ageGroup}` as TextKey)}
+                            {" · "}
+                            {m.insideAt ? (
+                              <span className="font-medium text-emerald-700">
+                                {T("stateInside")} {clock(m.insideAt)}
+                              </span>
+                            ) : (
+                              <span className="font-medium text-amber-700">{T("stateNotIn")}</span>
+                            )}
+                          </p>
+                        </div>
+                        {m.insideAt ? (
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 ring-inset" aria-hidden="true">
+                            <CheckIcon className="size-4" />
+                          </span>
+                        ) : onManual ? (
+                          <button
+                            type="button"
+                            onClick={() => void manual([m.id])}
+                            disabled={pending.length > 0}
+                            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-md bg-brand px-3 text-sm font-semibold text-white hover:bg-brand-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-60"
+                          >
+                            {pending.includes(m.id) ? <Spinner className="size-4" /> : <CheckIcon className="size-4" aria-hidden="true" />}
+                            {T("manualCheckin")}
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            }
             return (
               <section key={g.members[0].id}>
                 <div className="flex items-baseline justify-between gap-3 border-b border-slate-300 pb-1.5">
@@ -136,7 +225,7 @@ export function GuestList({
                     <li key={m.id}>
                       <button
                         type="button"
-                        onClick={() => onPick(m.id)}
+                        onClick={() => onPick?.(m.id)}
                         className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                       >
                         <div className="min-w-0 flex-1">

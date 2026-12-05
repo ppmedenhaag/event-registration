@@ -3,8 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   admitParticipants,
   checkinStats,
+  listAllForScanner,
   listGuestsForScanner,
   lookupGuest,
+  lookupTicket,
+  undoCheckin,
   type ScannerIdentity,
 } from "../app/lib/checkin.server";
 import { getParticipants, seatsUsed, type EventRow } from "../app/lib/db.server";
@@ -19,6 +22,7 @@ import {
 } from "../app/lib/guests.server";
 import { matchGuests } from "../app/lib/guest-search";
 import { registerOnline } from "../app/lib/registration.server";
+import { setMembershipVerified } from "../app/lib/payments.server";
 import { T0, input, resetDb, startDb } from "./helpers";
 
 let db: D1Database;
@@ -261,6 +265,80 @@ describe("guests at the door (scanner)", () => {
     expect(matchGuests(groups, "sapta")[0]).toMatchObject({ inside: 1, total: 2 });
     expect(matchGuests(groups, "")).toHaveLength(2);
     expect(matchGuests(groups, "zzz")).toEqual([]);
+  });
+});
+
+describe("name search and the lead's manual check-in (scanner app)", () => {
+  async function family(people: number) {
+    const data = input({ people });
+    const res = await registerOnline(db, event, data, { now: T0, ignoreWindow: true });
+    if (res.kind !== "pending_membership") throw new Error(res.kind);
+    expect((await setMembershipVerified(db, res.registrationId, "admin@test", true, T0)).ok).toBe(true);
+    return { data, id: res.registrationId, parts: await getParticipants(db, res.registrationId) };
+  }
+
+  it("lists everybody who may come in (registrants and guests) by full name with status, never email or ticket codes", async () => {
+    const fam = await family(3);
+    await addGroup("Komunitas Uji", "Ahmad Fauzi");
+    const pending = await registerOnline(db, event, input(), { now: T0, ignoreWindow: true });
+    if (pending.kind !== "pending_membership") throw new Error(pending.kind);
+    const s = await scanner();
+    await admitParticipants(db, event, s, { participantIds: [fam.parts[0].id], requestId: "req-search-1" }, DOOR);
+
+    const groups = await listAllForScanner(db, event.id);
+    expect(groups.map((g) => g.org).sort()).toEqual(["Komunitas Uji", fam.data.registrantName].sort());
+    const g = groups.find((x) => x.org === fam.data.registrantName)!;
+    expect(g.kind).toBe("all");
+    expect(g.members.map((m) => m.name)).toEqual(fam.parts.map((p) => p.full_name));
+    expect(g.members[0].insideAt).toBe(DOOR.toISOString());
+    expect(g.members[1].insideAt).toBeNull();
+    const json = JSON.stringify(groups);
+    expect(json).not.toContain(fam.data.email);
+    expect(json).not.toContain("+3161");
+    for (const p of fam.parts) expect(json).not.toContain(p.qr_token!);
+    expect(matchGuests(groups, fam.parts[2].full_name)[0].members.map((m) => m.id)).toEqual([fam.parts[2].id]);
+  });
+
+  it("the lead checks in family members missed at another lane, even when the scanned one is inside and before the gate", async () => {
+    const fam = await family(3);
+    const s = await scanner();
+    await admitParticipants(db, event, s, { participantIds: [fam.parts[0].id], requestId: "req-search-2" }, DOOR);
+    // The red already_in screen: the scanner could not admit the rest of the family from here.
+    expect(await lookupTicket(db, event, s, fam.parts[0].qr_token!, at(120_000))).toMatchObject({ verdict: "red", reason: "already_in" });
+
+    const lead = await scanner("lead");
+    const rest = [fam.parts[1].id, fam.parts[2].id];
+    const res = await admitParticipants(db, event, lead, { participantIds: rest, requestId: "req-manual-1", manual: true }, EARLY);
+    expect(res.ok && res.items.map((i) => i.status)).toEqual(["admitted", "admitted"]);
+    const log = await db
+      .prepare("SELECT action, reason, scanner_id FROM checkin_log WHERE request_id = 'req-manual-1' ORDER BY id")
+      .all<{ action: string; reason: string; scanner_id: number }>();
+    expect(log.results).toEqual(rest.map(() => ({ action: "admin_admit", reason: "manual", scanner_id: lead.id })));
+    const parts = await getParticipants(db, fam.id);
+    expect(parts.every((p) => p.checked_in_at)).toBe(true);
+    expect(parts[1].checked_in_by).toBe(`scanner:${lead.id}`);
+
+    // A retry with the same request id (lost response) is not a duplicate; a new tap on someone inside is.
+    const retry = await admitParticipants(db, event, lead, { participantIds: rest, requestId: "req-manual-1", manual: true }, EARLY);
+    expect(retry.ok && retry.items.map((i) => i.status)).toEqual(["admitted", "admitted"]);
+    const again = await admitParticipants(db, event, lead, { participantIds: [rest[0]], requestId: "req-manual-2", manual: true }, EARLY);
+    expect(again.ok && again.items[0].status).toBe("duplicate");
+
+    // Undo from the toast works for the lead's manual entry.
+    expect(await undoCheckin(db, event, lead, rest[0], EARLY)).toEqual({ ok: true });
+  });
+
+  it("manual is a lead power: from a plain scanner it is a normal admit that follows the gate; other rules still apply to the lead", async () => {
+    const fam = await family(2);
+    const s = await scanner();
+    const res = await admitParticipants(db, event, s, { participantIds: [fam.parts[1].id], requestId: "req-manual-3", manual: true }, EARLY);
+    expect(res.ok && res.items[0]).toMatchObject({ status: "blocked", reason: "gate_before" });
+
+    await db.prepare("UPDATE events SET checkin_enabled = 0").run();
+    event = (await db.prepare("SELECT * FROM events LIMIT 1").first<EventRow>())!;
+    const lead = await scanner("lead");
+    const off = await admitParticipants(db, event, lead, { participantIds: [fam.parts[1].id], requestId: "req-manual-4", manual: true }, DOOR);
+    expect(off.ok && off.items[0]).toMatchObject({ status: "blocked", reason: "checkin_off" });
   });
 });
 

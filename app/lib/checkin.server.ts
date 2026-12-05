@@ -394,7 +394,7 @@ export async function admitParticipants(
   db: D1Database,
   event: EventRow,
   scanner: ScannerIdentity,
-  input: { participantIds: string[]; requestId: string; override?: boolean },
+  input: { participantIds: string[]; requestId: string; override?: boolean; manual?: boolean },
   now = new Date(),
 ): Promise<AdmitOutcome> {
   const ids = [...new Set(input.participantIds)].filter((id) => typeof id === "string" && id.length > 0 && id.length <= 64);
@@ -410,12 +410,18 @@ export async function admitParticipants(
 
   const nowIso = now.toISOString();
   const { opens, closes } = gateWindow(event);
-  const override = !!input.override && scanner.role === "lead";
+  // Manual = a team lead checks a person in from the name search (no QR scanned): ignores the gate like the admin app,
+  // logged as admin_admit / reason manual so reports can tell it from a scan. Same other rules as a scan.
+  const manual = !!input.manual && scanner.role === "lead";
+  const override = (!!input.override || manual) && scanner.role === "lead";
+  const outside = nowIso < opens || nowIso > closes;
+  const logAction: LogAction = manual ? "admin_admit" : override && outside ? "override" : "admit";
+  const logReason = manual ? "manual" : override && outside ? (nowIso < opens ? "gate_before" : "gate_after") : null;
 
   // Idempotent retry: the same request id already admitted these people (lost response on a bad connection).
   const { results: replay } = await db
     .prepare(
-      `SELECT participant_id FROM checkin_log WHERE request_id = ? AND action IN ('admit', 'override') AND scanner_id = ?`,
+      `SELECT participant_id FROM checkin_log WHERE request_id = ? AND action IN ('admit', 'override', 'admin_admit') AND scanner_id = ?`,
     )
     .bind(input.requestId, scanner.id)
     .all<{ participant_id: string }>();
@@ -450,8 +456,8 @@ export async function admitParticipants(
           scanner.id,
           scannerLabel(scanner),
           scanner.deviceLabel,
-          override && (nowIso < opens || nowIso > closes) ? "override" : "admit",
-          override && (nowIso < opens || nowIso > closes) ? (nowIso < opens ? "gate_before" : "gate_after") : null,
+          logAction,
+          logReason,
           input.requestId,
           id,
           nowIso,
@@ -721,8 +727,11 @@ export async function checkinStats(db: D1Database, eventId: number): Promise<Che
 // ---------------------------------------------------------------- invited guests (no QR, found by name)
 
 export interface ScannerGuestGroup {
-  /** guest = invited guest (org = organisation); no_qr = registrant whose reminder email did not arrive (org = registrant). */
-  kind: "guest" | "no_qr";
+  /**
+   * guest = invited guest (org = organisation); no_qr = registrant whose reminder email did not arrive (org = registrant);
+   * all = everybody who may come in (name search with check-in status; org = registrant or organisation).
+   */
+  kind: "guest" | "no_qr" | "all";
   org: string;
   members: { id: string; name: string; ageGroup: AgeGroup; insideAt: string | null }[];
 }
@@ -747,6 +756,34 @@ export async function listGuestsForScanner(db: D1Database, eventId: number): Pro
     let g = groups.get(r.reg);
     if (!g) {
       g = { kind: "guest", org: r.org, members: [] };
+      groups.set(r.reg, g);
+    }
+    g.members.push({ id: r.id, name: r.full_name, ageGroup: r.age_group, insideAt: r.checked_in_at });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The name search of the scanner app (user request 5 Dec 2026, after the event: scanners and the lead had to switch to
+ * the admin app to see whether someone was inside and to check family members in by hand). Everybody who may come in
+ * (same set as checkinStats), grouped by registration, FULL names, age group and check-in time. Never email, phone or
+ * ticket codes: only the participant id the lead's manual check-in needs.
+ */
+export async function listAllForScanner(db: D1Database, eventId: number): Promise<ScannerGuestGroup[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.id AS reg, r.registrant_name AS org, p.id, p.full_name, p.age_group, p.checked_in_at
+       FROM registrations r JOIN participants p ON p.registration_id = r.id
+       WHERE r.event_id = ? AND r.status = 'accepted' AND p.status = 'accepted' AND ${ENTRY_PASS_SQL}
+       ORDER BY r.registrant_name COLLATE NOCASE, r.created_at, p.position`,
+    )
+    .bind(eventId)
+    .all<{ reg: string; org: string; id: string; full_name: string; age_group: AgeGroup; checked_in_at: string | null }>();
+  const groups = new Map<string, ScannerGuestGroup>();
+  for (const r of results) {
+    let g = groups.get(r.reg);
+    if (!g) {
+      g = { kind: "all", org: r.org, members: [] };
       groups.set(r.reg, g);
     }
     g.members.push({ id: r.id, name: r.full_name, ageGroup: r.age_group, insideAt: r.checked_in_at });
