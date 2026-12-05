@@ -12,6 +12,7 @@ import {
   DevicePhoneMobileIcon,
   ExclamationTriangleIcon,
   LifebuoyIcon,
+  MagnifyingGlassIcon,
   PlayIcon,
   QrCodeIcon,
   SignalSlashIcon,
@@ -42,7 +43,7 @@ import { SelfTest } from "./SelfTest";
 import { MyStatsScreen, TeamScreen } from "./Stats";
 import { VerdictView, type DenyChoice } from "./VerdictView";
 
-type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team" | "guests" | "noqr";
+type Screen = "scan" | "selftest" | "howto" | "install" | "mystats" | "team" | "guests" | "noqr" | "search";
 type View =
   | { kind: "scanning" }
   | { kind: "checking" }
@@ -92,6 +93,8 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const [guestQuery, setGuestQuery] = useState("");
   const [noQrStats, setNoQrStats] = useState<{ inside: number; expected: number } | null>(null);
   const [noQrQuery, setNoQrQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [listRefresh, setListRefresh] = useState(0);
   const [mine, setMine] = useState<{ people: number; registrations: number } | null>(null);
   const [lead, setLead] = useState<LeadSummary | null>(null);
   const [undo, setUndo] = useState<{ ids: string[]; practice: boolean } | null>(null);
@@ -140,7 +143,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
   const pulseState: "scanning" | "idle" | "camera_problem" =
     started && (camera === "denied" || camera === "error" || camera === "unsupported")
       ? "camera_problem"
-      : (screen === "scan" && started && camera === "running") || screen === "guests" || screen === "noqr"
+      : (screen === "scan" && started && camera === "running") || screen === "guests" || screen === "noqr" || screen === "search"
         ? "scanning"
         : "idle";
   useEffect(() => {
@@ -258,6 +261,24 @@ export function ScannerApp({ scanner, contacts }: Props) {
     setView((v) => (v.kind === "verdict" ? { ...v, notice: T("raceLost") } : v));
   }
 
+  /** Team lead: check people in by hand from the name search (no verdict screen; Undo toast as after a scan). */
+  async function manualCheckin(ids: string[]) {
+    setError(null);
+    const res = await api<{ items: AdmitItem[] }>("manual", { participantIds: ids, requestId: newRequestId() });
+    if (!res.ok) {
+      handleApiFailure(res.kind);
+      if (res.kind !== "session") feedback("bad", sound);
+      return;
+    }
+    const admitted = res.data.items.filter((i) => i.status === "admitted").map((i) => i.id);
+    if (admitted.length) setUndo({ ids: admitted, practice: false });
+    if (admitted.length === res.data.items.length) feedback("ok", sound);
+    else {
+      feedback("bad", sound);
+      setError(T("manualPartial"));
+    }
+  }
+
   async function deny(reason: DenyChoice) {
     if (view.kind !== "verdict") return;
     setBusy(true);
@@ -289,6 +310,7 @@ export function ScannerApp({ scanner, contacts }: Props) {
       }
     }
     setNotice(failed ? T("undoNotAllowed") : T("undone"));
+    setListRefresh((k) => k + 1);
   }
 
   function escalate(level: 1 | 2 | 3) {
@@ -372,10 +394,20 @@ export function ScannerApp({ scanner, contacts }: Props) {
     );
   }
 
-  if ((screen === "guests" || screen === "noqr") && !practice) {
+  if ((screen === "guests" || screen === "noqr" || screen === "search") && !practice) {
     return (
       <>
-        {screen === "noqr" ? (
+        {screen === "search" ? (
+          <GuestList
+            key="search"
+            kind="all"
+            query={searchQuery}
+            onQuery={setSearchQuery}
+            onBack={() => setScreen("scan")}
+            onManual={isLead ? manualCheckin : undefined}
+            refreshKey={listRefresh}
+          />
+        ) : screen === "noqr" ? (
           <GuestList key="noqr" kind="no_qr" query={noQrQuery} onQuery={setNoQrQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
         ) : (
           <GuestList key="guests" query={guestQuery} onQuery={setGuestQuery} onBack={() => setScreen("scan")} onPick={(id) => void lookup(`guest:${id}`)} />
@@ -481,6 +513,24 @@ export function ScannerApp({ scanner, contacts }: Props) {
 
           {started && camera === "running" && view.kind === "scanning" ? (
             <p className="text-center text-sm text-slate-500">{T("scanHint")}</p>
+          ) : null}
+
+          {!practice ? (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setScreen("search");
+              }}
+              className="flex min-h-14 w-full items-center gap-3 border border-slate-300 bg-white/90 px-4 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            >
+              <MagnifyingGlassIcon className="size-5 shrink-0 text-brand" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold text-slate-900">{T("searchButton")}</span>
+                <span className="block text-xs text-slate-500">{T(isLead ? "searchButtonHintLead" : "searchButtonHint")}</span>
+              </span>
+              <ChevronRightIcon className="size-5 shrink-0 text-slate-400" aria-hidden="true" />
+            </button>
           ) : null}
 
           {guestStats && guestStats.expected > 0 && !practice ? (
@@ -623,6 +673,7 @@ function Menu({
 }) {
   const T = useT();
   const items: { key: TextKey; icon: typeof CheckIcon; onClick: () => void; hint?: string }[] = [
+    ...(!practice ? [{ key: "searchButton" as TextKey, icon: MagnifyingGlassIcon, onClick: () => go("search") }] : []),
     ...(guests ? [{ key: "guestsButton" as TextKey, icon: StarIcon, onClick: () => go("guests") }] : []),
     ...(noQr ? [{ key: "noQrButton" as TextKey, icon: EnvelopeIcon, onClick: () => go("noqr") }] : []),
     { key: "mMyStats", icon: ChartBarIcon, onClick: () => go("mystats") },

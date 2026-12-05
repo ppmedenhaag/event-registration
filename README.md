@@ -13,7 +13,10 @@ Replaces the Google Apps Script version in `../original-apps-scripts/`. Requirem
 | QR ticket codes + in-Worker QR PNG generation + emails (log/Resend) | Done, tested |
 | Admin: dashboard, registrations list/search/filter, detail, approve payment, verify membership, resend email, CSV export | Done |
 | Deadline job (expiry, reminder, email retries) via Cron | Done, tested |
-| Scanner `/scan` + check-in API | **Next** (see TODO) |
+| Scanner `/scan` + check-in API (own Worker, scanner login, undo, team monitoring) | Done, live (see "Check-in (scanner) app") |
+| Panitia read-only dashboards `/panitia` (admin Worker) | Done, live |
+| Google sign-in (admin, panitia, scanner) + public `/privacy` and `/terms` | Done, live |
+| Data retention: reminders to admins 90 days after the event, no automatic deletion (board decision 17 Nov 2026) | Done, live |
 
 ## Quick start (local-first, no Cloudflare account needed)
 
@@ -99,11 +102,11 @@ workers/app.ts                  Worker entry: fetch (React Router) + scheduled (
 `wrangler.jsonc` defines **`test`** (Worker `ppme-registration`: public form on workers.dev, `/admin` off), **`test-admin`** (Worker `ppme-registration-admin`: `/admin` only, with the app's
 own login, on its own workers.dev address, same database) and, later, **`production`** (the proper Worker for `event.ppmedenhaag.nl`, its own new database). Switches `ENABLE_PUBLIC` /
 `ENABLE_ADMIN` (string `"false"` = off) decide what a Worker serves. Secrets are per Worker (`--env <env>`). Deploy with `npm run deploy:test`, `npm run deploy:test-admin` or
-`node scripts/deploy.mjs <env>`. The full picture and the steps for both tracks are in `docs/deploy-runbook.md`; the steps below were written for the first (test) deploy.
+`node scripts/deploy.mjs <env>`. The full picture and the steps for both tracks are in `../docs/deploy-runbook.md`; the steps below were written for the first (test) deploy.
 
 ## First deploy to Cloudflare
 
-You need a Cloudflare account with access to the ppmedenhaag.nl zone. Run these from `web/`.
+You need a Cloudflare account with access to the ppmedenhaag.nl zone. Run these from this directory (`web/`).
 In Claude Code you can run interactive commands by prefixing them with `!`, e.g. `! npx wrangler login`.
 
 1. **Log in to the Cloudflare CLI** (opens a browser for OAuth; one time per machine):
@@ -146,15 +149,13 @@ In Claude Code you can run interactive commands by prefixing them with `!`, e.g.
    npx wrangler d1 execute DB --remote --env test --command "DELETE FROM email_log; DELETE FROM audit_log; DELETE FROM participants; DELETE FROM registrations; UPDATE events SET payment_counter = 0;"
    ```
 
-## TODO (in order)
+## TODO
 
-1. **Scanner** `/scan` + `POST /api/checkin`: scanner role in the app (separate from admins, same login),
-   bundled html5-qrcode (pinned), atomic `UPDATE participants SET checked_in_at … WHERE qr_token = ? AND
-   checked_in_at IS NULL`, show only name + category (FR-PRIV-6), check-in by search as fallback.
-2. Manual registration form in admin (FR-ADM-15, outside quota).
-3. Admin cancel registration (N11, low priority) and per-person data export/delete (FR-PRIV-7).
-4. Retention job: anonymise 90 days after the event (FR-PRIV-5); full privacy page text (board sign-off).
-5. Optional: move email sending to Cloudflare Queues (currently `waitUntil` + cron retries, max 5 attempts).
+Check `CLAUDE.md` (rules and current behaviour) and `../docs/knowledge-base.md` (gap list with status) for the live open items. Still open here:
+
+1. Per-person data export/delete (FR-PRIV-7).
+2. Automatic retention purge: built and tested but disabled (`AUTO_PURGE_ENABLED = false`); needs a new explicit board decision.
+3. Optional: move email sending to Cloudflare Queues (currently `waitUntil` + cron retries, max 5 attempts).
 
 ## Known notes
 
@@ -177,5 +178,5 @@ Plan and rules: `../docs/scanner-plan.md`. Served only by the check-in Worker (`
 
 - Local: `npm run db:migrate:local`, set `DEV_SCANNER_EMAIL` in `.dev.vars` (the email must be in the `scanners` table; migration 0017 seeds the first lead), `npm run dev`, open http://localhost:5173/scan . Leave it empty to test the real email-PIN login (the code prints in the dev terminal).
 - Practice codes `PPME-LATIHAN-01..09` are simulated and never write; print them from /admin/briefing.
-- Deploy: `npm run deploy:test-checkin` / `npm run deploy:production-checkin` (after the migration). The production custom domain, Turnstile hostname and secrets are added by hand: see docs/deploy-runbook.md steps C1-C5.
+- Deploy: `npm run deploy:test-checkin` / `npm run deploy:production-checkin` (after the migration). The production custom domain, Turnstile hostname and secrets are added by hand: see ../docs/deploy-runbook.md steps C1-C5.
 - Tests: `tests/checkin.test.ts` (verdict rules, race, undo, revoked tickets, retention) and `tests/scanner-app.test.ts` (login/sessions, team management, ID/NL texts).
