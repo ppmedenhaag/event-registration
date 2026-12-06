@@ -92,8 +92,8 @@ export async function action({ request, params }: Route.ActionArgs) {
         errors: {},
         message:
           res.reason === "closed"
-            ? "Formulir umpan balik sudah ditutup. Terima kasih atas perhatian Anda."
-            : "Formulir umpan balik tidak dapat menerima jawaban lagi. Silakan hubungi panitia.",
+            ? "Formulir feedback sudah ditutup. Terima kasih atas perhatian Anda."
+            : "Formulir feedback tidak dapat menerima jawaban lagi. Silakan hubungi panitia.",
       },
       { status: 409 },
     );
@@ -121,7 +121,7 @@ export default function FeedbackPage({ loaderData, actionData }: Route.Component
           <div className="min-w-0">
             <Eyebrow className="flex items-center gap-2 text-brand">
               <span className="inline-block size-1.5 rounded-full bg-brand" aria-hidden="true" />
-              Umpan balik
+              Feedback
             </Eyebrow>
             <h1 className="text-gradient-brand mt-3 text-[1.75rem] leading-[1.12] font-bold tracking-tight text-balance sm:text-4xl">
               {thanks ? "Terima kasih atas kesan dan pesan Anda" : FEEDBACK_TITLE}
@@ -148,8 +148,8 @@ export default function FeedbackPage({ loaderData, actionData }: Route.Component
         <ThankYou slug={event.slug} canRepeat={open} />
       ) : !open ? (
         <div className="border-t border-slate-200/80 px-5 py-10 sm:px-8 lg:px-10">
-          <Callout tone="neutral" role="status" icon={LockClosedIcon} title="Formulir umpan balik sedang ditutup">
-            <p>Saat ini formulir umpan balik tidak menerima jawaban. Terima kasih atas perhatian Anda.</p>
+          <Callout tone="neutral" role="status" icon={LockClosedIcon} title="Formulir feedback sedang ditutup">
+            <p>Saat ini formulir feedback tidak menerima jawaban. Terima kasih atas perhatian Anda.</p>
           </Callout>
         </div>
       ) : (
@@ -191,7 +191,7 @@ function ThankYou({ slug, canRepeat }: { slug: string; canRepeat: boolean }) {
         <div className="min-w-0 space-y-3 text-[15px] leading-relaxed text-slate-600">
           <p className="text-lg font-semibold text-slate-900">Jazakumullahu khairan.</p>
           <p>
-            Umpan balik Anda sudah kami terima. Masukan Anda membantu kami menyiapkan kajian berikutnya dengan lebih baik, dan
+            Feedback Anda sudah kami terima. Masukan Anda membantu kami menyiapkan kajian berikutnya dengan lebih baik, dan
             pesan untuk pemateri akan kami sampaikan.
           </p>
         </div>

@@ -161,7 +161,7 @@ export async function updateFeedbackOpen(
   const event = await getEventById(db, eventId);
   if (!event) return { ok: false, message: "Acara tidak ditemukan." };
   const value = open ? 1 : 0;
-  const text = open ? "Formulir umpan balik dibuka." : "Formulir umpan balik ditutup.";
+  const text = open ? "Formulir feedback dibuka." : "Formulir feedback ditutup.";
   if (event.feedback_open === value) return { ok: true, message: text };
   await db.batch([
     db.prepare("UPDATE events SET feedback_open = ? WHERE id = ?").bind(value, eventId),
@@ -231,7 +231,7 @@ export async function queueFeedbackInvites(
   const queued = res.meta.changes ?? 0;
   if (queued === 0) {
     const event = await getEventById(db, eventId);
-    if (event?.feedback_open !== 1) return { ok: false, queued, message: "Buka formulir umpan balik terlebih dahulu." };
+    if (event?.feedback_open !== 1) return { ok: false, queued, message: "Buka formulir feedback terlebih dahulu." };
     const stats = await feedbackInviteStats(db, eventId);
     if (stats.eligible === 0) return { ok: false, queued, message: "Belum ada penerima: tidak ada pendaftar yang hadir dan bersedia menerima informasi." };
     return { ok: true, queued, message: "Semua undangan sudah diantrekan sebelumnya; tidak ada yang dikirim ulang." };

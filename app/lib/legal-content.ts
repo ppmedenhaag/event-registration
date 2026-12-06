@@ -104,7 +104,7 @@ const PRIVACY_ID: LegalDoc = {
       bullets: [
         "Data pendaftar dipakai untuk pendaftaran, pembayaran, tiket, email konfirmasi dan pengingat, serta check-in pada acara ini. Dasarnya adalah persetujuan eksplisit Anda lewat kotak centang di formulir (GDPR Pasal 6(1)(a) dan 9(2)(a)). Anda dapat menarik persetujuan kapan saja; pendaftaran Anda kemudian dibatalkan atau datanya dihapus, dan pemrosesan sebelumnya tetap sah.",
         "Informasi kegiatan berikutnya hanya kami kirim jika Anda mencentang kotak opsionalnya, dan Anda dapat berhenti kapan saja dengan menghubungi kami.",
-        "Umpan balik setelah acara bersifat anonim dan sukarela: formulirnya hanya menyimpan tanggal pengiriman, penilaian, dan pesan yang Anda tulis, tanpa nama, email, alamat IP, atau hubungan dengan pendaftaran. Undangan untuk mengisinya hanya kami kirim kepada peserta yang mencentang kotak informasi kegiatan.",
+        "Feedback setelah acara bersifat anonim dan sukarela: formulirnya hanya menyimpan tanggal pengiriman, penilaian, dan pesan yang Anda tulis, tanpa nama, email, alamat IP, atau hubungan dengan pendaftaran. Undangan untuk mengisinya hanya kami kirim kepada peserta yang mencentang kotak informasi kegiatan.",
         "Data panitia dan petugas dipakai untuk mengamankan akses dan menjalankan acara, atas dasar kepentingan sah penyelenggara untuk menjaga keamanan data peserta (Pasal 6(1)(f)).",
         "Jika acara berbayar, catatan keuangan perkumpulan disimpan karena kewajiban hukum pembukuan (Pasal 6(1)(c)). Kami tidak menjual data, tidak memakainya untuk iklan, dan tidak membuat profil.",
       ],
@@ -123,7 +123,7 @@ const PRIVACY_ID: LegalDoc = {
     {
       heading: "7. Cookie",
       paragraphs: [
-        "Kami hanya memakai cookie sesi yang diperlukan agar Anda tetap masuk (misalnya untuk halaman Pendaftaran Saya, panitia, dan petugas check-in) cookie sementara saat proses masuk dengan Google, dan satu cookie tanpa data pribadi yang hanya mengingat bahwa browser ini sudah mengirim umpan balik. Tidak ada cookie pelacak, analitik, atau iklan. Fon dan gambar dimuat dari server kami sendiri.",
+        "Kami hanya memakai cookie sesi yang diperlukan agar Anda tetap masuk (misalnya untuk halaman Pendaftaran Saya, panitia, dan petugas check-in) cookie sementara saat proses masuk dengan Google, dan satu cookie tanpa data pribadi yang hanya mengingat bahwa browser ini sudah mengirim feedback. Tidak ada cookie pelacak, analitik, atau iklan. Fon dan gambar dimuat dari server kami sendiri.",
       ],
     },
     {
@@ -133,7 +133,7 @@ const PRIVACY_ID: LegalDoc = {
         "Jika acara berbayar, catatan keuangan di rekening bank dan pembukuan perkumpulan, yang berada di luar sistem ini, disimpan sesuai kewajiban hukum Belanda (umumnya 7 tahun).",
         "Detail check-in (siapa petugasnya dan perangkat yang dipakai) dianonimkan 30 hari setelah acara berakhir; sesi dan hasil uji perangkat petugas dihapus pada saat yang sama.",
         "Akses pemirsa panitia berakhir 7 hari setelah acara dan datanya dihapus. Sesi masuk berlaku 24 jam (admin), 48 jam (petugas check-in), atau 3 hari (pemirsa panitia); kode masuk email berlaku 10 menit.",
-        "Umpan balik anonim disimpan untuk memperbaiki kegiatan berikutnya. Pesan yang ternyata memuat nama atau data pribadi dihapus oleh admin.",
+        "Feedback anonim disimpan untuk memperbaiki kegiatan berikutnya. Pesan yang ternyata memuat nama atau data pribadi dihapus oleh admin.",
         "Jika ada insiden keamanan atau sengketa, data yang terkait dapat disimpan lebih lama, hanya sepanjang diperlukan untuk menyelesaikannya.",
       ],
     },

@@ -81,7 +81,7 @@ async function buildEmail(db: D1Database, cfg: EmailConfig, registrationId: stri
   if (kind === "feedback_invite") {
     // Re-checked at send time: only registrants who agreed to hear from PPME, and only while the form accepts answers.
     if (reg.marketing_opt_in !== 1) throw new Error("Pendaftar ini tidak bersedia menerima informasi kegiatan.");
-    if (event.feedback_open !== 1) throw new Error("Formulir umpan balik sedang ditutup.");
+    if (event.feedback_open !== 1) throw new Error("Formulir feedback sedang ditutup.");
     if (!cfg.publicUrl) throw new Error("PUBLIC_APP_URL belum diatur (tautan formulir).");
     const { subject, html, text } = feedbackInviteEmail({
       event,
