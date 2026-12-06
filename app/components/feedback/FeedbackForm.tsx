@@ -125,7 +125,7 @@ export function FeedbackForm({
             <Turnstile siteKey={siteKey} resetKey={failure} onToken={setToken} />
           ) : (
             <Callout tone="danger" icon={ExclamationTriangleIcon} className="text-[13px]">
-              Verifikasi keamanan belum dikonfigurasi di server ini, sehingga umpan balik tidak dapat dikirim.
+              Verifikasi keamanan belum dikonfigurasi di server ini, sehingga feedback tidak dapat dikirim.
             </Callout>
           )}
           <button
@@ -134,7 +134,7 @@ export function FeedbackForm({
             className={buttonClass("primary", "lg", "w-full md:w-auto md:min-w-64")}
           >
             {submitting ? <Spinner /> : null}
-            {submitting ? "Mengirim…" : "Kirim umpan balik"}
+            {submitting ? "Mengirim…" : "Kirim feedback"}
             {submitting ? null : <PaperAirplaneIcon className="size-5" aria-hidden="true" />}
           </button>
         </div>

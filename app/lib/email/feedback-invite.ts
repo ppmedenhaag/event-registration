@@ -98,7 +98,7 @@ function ratingRow(url: string, img: string | null) {
       `<p style="margin:0 0 14px 0;font-family:${FONT};font-size:15px;line-height:22px;font-weight:700;color:#0F172A;text-align:center;">Secara keseluruhan, bagaimana kesan Anda?</p>` +
       scaleLine(img) +
       table(`<tr>${cells}</tr>`, "table-layout:fixed;") +
-      `<p style="margin:12px 0 0 0;font-family:${FONT};font-size:12px;line-height:18px;color:#64748B;text-align:center;">Ketuk salah satu wajah untuk membuka formulir.</p>` +
+      `<p style="margin:12px 0 0 0;font-family:${FONT};font-size:12px;line-height:18px;color:#64748B;text-align:center;">Tap salah satu wajah untuk membuka formulir.</p>` +
       `</td></tr>`,
     `margin:20px 0 6px 0;background-color:${BLUE_BG};border:1px solid ${BLUE_LINE};`,
   );
@@ -165,7 +165,7 @@ export function feedbackInviteEmail(a: FeedbackInviteArgs): { subject: string; h
       `Agar kegiatan berikutnya lebih baik lagi, kami ingin mendengar kesan Anda. Mengisinya hanya sekitar <strong style="color:#0F172A;">dua menit</strong>.`,
     ) +
     ratingRow(a.feedbackUrl, (a.assetOrigin ?? a.origin)?.replace(/\/$/, "") || null) +
-    table(`<tr><td align="center" style="padding:14px 0 4px 0;">${buttonLink("Isi formulir umpan balik", a.feedbackUrl)}</td></tr>`) +
+    table(`<tr><td align="center" style="padding:14px 0 4px 0;">${buttonLink("Isi formulir feedback", a.feedbackUrl)}</td></tr>`) +
     `<p style="margin:22px 0 10px 0;font-family:${FONT};font-size:11px;line-height:16px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#64748B;">Yang kami tanyakan</p>` +
     questions(speaker) +
     anonymityNote() +
@@ -175,7 +175,7 @@ export function feedbackInviteEmail(a: FeedbackInviteArgs): { subject: string; h
     );
   const html = emailShell({
     subject,
-    label: "Umpan balik",
+    label: "Feedback",
     eyebrow: "Terima kasih telah hadir",
     title: "Bagaimana kesan Anda?",
     preheader: PREHEADER,

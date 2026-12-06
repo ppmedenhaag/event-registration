@@ -42,7 +42,7 @@ import {
 } from "~/lib/feedback.server";
 
 export function meta() {
-  return [{ title: "Umpan balik – PPME Den Haag" }, { name: "robots", content: "noindex" }];
+  return [{ title: "Feedback – PPME Den Haag" }, { name: "robots", content: "noindex" }];
 }
 
 async function currentEvent() {
@@ -108,8 +108,8 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
     <>
       <PageHeader
         eyebrow="Setelah acara"
-        title="Umpan balik peserta"
-        description="Jawaban anonim dari formulir umpan balik: tanpa nama, email, alamat IP, atau jam pengiriman."
+        title="Formulir Masukan Pasca Acara"
+        description="Jawaban anonim dari formulir feedback: tanpa nama, email, alamat IP, atau jam pengiriman."
         actions={
           <>
             <a href={publicUrl} target="_blank" rel="noopener" className={buttonClass("secondary", "sm")}>
@@ -128,7 +128,7 @@ export default function FeedbackAdmin({ loaderData }: Route.ComponentProps) {
         }
       />
 
-      <Panel title="Formulir umpan balik" icon={InboxIcon}>
+      <Panel title="Formulir feedback" icon={InboxIcon}>
         <OpenToggle open={open} publicUrl={publicUrl} />
       </Panel>
 
@@ -239,7 +239,7 @@ function OpenToggle({ open, publicUrl }: { open: boolean; publicUrl: string }) {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-slate-900">
-            {on ? "Formulir dibuka: peserta dapat mengirim umpan balik" : "Formulir ditutup: tidak menerima jawaban"}
+            {on ? "Formulir dibuka: peserta dapat mengirim feedback" : "Formulir ditutup: tidak menerima jawaban"}
           </p>
           <p className="mt-1 text-sm break-all text-slate-600">{publicUrl}</p>
         </div>
@@ -247,7 +247,7 @@ function OpenToggle({ open, publicUrl }: { open: boolean; publicUrl: string }) {
           checked={on}
           disabled={fetcher.state !== "idle"}
           onChange={(v) => fetcher.submit({ intent: "save-feedback-open", open: v ? "1" : "0" }, { method: "post" })}
-          aria-label="Buka formulir umpan balik"
+          aria-label="Buka formulir feedback"
           className="group relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border border-slate-300 bg-slate-200 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:opacity-60 data-checked:border-brand data-checked:bg-brand"
         >
           <span className="pointer-events-none inline-block size-5 translate-x-0.5 translate-y-px rounded-full bg-white shadow transition-transform group-data-checked:translate-x-5" />
