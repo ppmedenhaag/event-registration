@@ -38,6 +38,8 @@ export interface EventRow {
   checkin_closes_at: string | null;
   /** 1 = the automatic data deletion (event end + 90 days) is paused by an admin. */
   retention_hold: number;
+  /** 1 = the public feedback page (umpan balik) accepts answers (migration 0026, default 0). */
+  feedback_open: number;
   status: "draft" | "open" | "closed";
 }
 

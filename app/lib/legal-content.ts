@@ -23,7 +23,7 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
-export const LEGAL_UPDATED = "1 December 2026";
+export const LEGAL_UPDATED = "6 December 2026";
 export const LEGAL_CONTACT = "event@ppmedenhaag.nl";
 
 export const LEGAL_UI: Record<LegalLang, { updated: string; privacy: string; terms: string; language: string; contact: string; home: string; draftNote: string }> = {
@@ -104,6 +104,7 @@ const PRIVACY_ID: LegalDoc = {
       bullets: [
         "Data pendaftar dipakai untuk pendaftaran, pembayaran, tiket, email konfirmasi dan pengingat, serta check-in pada acara ini. Dasarnya adalah persetujuan eksplisit Anda lewat kotak centang di formulir (GDPR Pasal 6(1)(a) dan 9(2)(a)). Anda dapat menarik persetujuan kapan saja; pendaftaran Anda kemudian dibatalkan atau datanya dihapus, dan pemrosesan sebelumnya tetap sah.",
         "Informasi kegiatan berikutnya hanya kami kirim jika Anda mencentang kotak opsionalnya, dan Anda dapat berhenti kapan saja dengan menghubungi kami.",
+        "Umpan balik setelah acara bersifat anonim dan sukarela: formulirnya hanya menyimpan tanggal pengiriman, penilaian, dan pesan yang Anda tulis, tanpa nama, email, alamat IP, atau hubungan dengan pendaftaran. Undangan untuk mengisinya hanya kami kirim kepada peserta yang mencentang kotak informasi kegiatan.",
         "Data panitia dan petugas dipakai untuk mengamankan akses dan menjalankan acara, atas dasar kepentingan sah penyelenggara untuk menjaga keamanan data peserta (Pasal 6(1)(f)).",
         "Jika acara berbayar, catatan keuangan perkumpulan disimpan karena kewajiban hukum pembukuan (Pasal 6(1)(c)). Kami tidak menjual data, tidak memakainya untuk iklan, dan tidak membuat profil.",
       ],
@@ -122,7 +123,7 @@ const PRIVACY_ID: LegalDoc = {
     {
       heading: "7. Cookie",
       paragraphs: [
-        "Kami hanya memakai cookie sesi yang diperlukan agar Anda tetap masuk (misalnya untuk halaman Pendaftaran Saya, panitia, dan petugas check-in) dan cookie sementara saat proses masuk dengan Google. Tidak ada cookie pelacak, analitik, atau iklan. Fon dan gambar dimuat dari server kami sendiri.",
+        "Kami hanya memakai cookie sesi yang diperlukan agar Anda tetap masuk (misalnya untuk halaman Pendaftaran Saya, panitia, dan petugas check-in) cookie sementara saat proses masuk dengan Google, dan satu cookie tanpa data pribadi yang hanya mengingat bahwa browser ini sudah mengirim umpan balik. Tidak ada cookie pelacak, analitik, atau iklan. Fon dan gambar dimuat dari server kami sendiri.",
       ],
     },
     {
@@ -132,6 +133,7 @@ const PRIVACY_ID: LegalDoc = {
         "Jika acara berbayar, catatan keuangan di rekening bank dan pembukuan perkumpulan, yang berada di luar sistem ini, disimpan sesuai kewajiban hukum Belanda (umumnya 7 tahun).",
         "Detail check-in (siapa petugasnya dan perangkat yang dipakai) dianonimkan 30 hari setelah acara berakhir; sesi dan hasil uji perangkat petugas dihapus pada saat yang sama.",
         "Akses pemirsa panitia berakhir 7 hari setelah acara dan datanya dihapus. Sesi masuk berlaku 24 jam (admin), 48 jam (petugas check-in), atau 3 hari (pemirsa panitia); kode masuk email berlaku 10 menit.",
+        "Umpan balik anonim disimpan untuk memperbaiki kegiatan berikutnya. Pesan yang ternyata memuat nama atau data pribadi dihapus oleh admin.",
         "Jika ada insiden keamanan atau sengketa, data yang terkait dapat disimpan lebih lama, hanya sepanjang diperlukan untuk menyelesaikannya.",
       ],
     },
@@ -225,6 +227,7 @@ const PRIVACY_EN: LegalDoc = {
       bullets: [
         "Registrant data is used to handle registration, payment, tickets, confirmation and reminder emails, and check-in at this event. The basis is your explicit consent through the checkbox on the form (GDPR Articles 6(1)(a) and 9(2)(a)). You can withdraw consent at any time; your registration is then cancelled or your data deleted, and earlier processing remains lawful.",
         "We only send information about future events if you tick the optional box, and you can stop at any time by contacting us.",
+        "Post-event feedback is anonymous and voluntary: the form only stores the date it was sent, the rating and the messages you write, with no name, email, IP address or link to a registration. We only invite participants who ticked the future-events box to fill it in.",
         "Committee and staff data is used to secure access and run the event, based on the organiser's legitimate interest in protecting participants' data (Article 6(1)(f)).",
         "If the event has a fee, the association's financial records are kept because of the legal bookkeeping obligation (Article 6(1)(c)). We do not sell data, use it for advertising, or build profiles.",
       ],
@@ -243,7 +246,7 @@ const PRIVACY_EN: LegalDoc = {
     {
       heading: "7. Cookies",
       paragraphs: [
-        "We only use the session cookies needed to keep you signed in (for example for My Registration, the committee pages and the check-in app) and a short-lived cookie during Google sign-in. There are no tracking, analytics or advertising cookies. Fonts and images are loaded from our own server.",
+        "We only use the session cookies needed to keep you signed in (for example for My Registration, the committee pages and the check-in app) a short-lived cookie during Google sign-in, and one cookie without personal data that only remembers that this browser already sent feedback. There are no tracking, analytics or advertising cookies. Fonts and images are loaded from our own server.",
       ],
     },
     {
@@ -253,6 +256,7 @@ const PRIVACY_EN: LegalDoc = {
         "If the event has a fee, financial records at the bank and in the association's books, which are outside this system, are kept as Dutch law requires (generally 7 years).",
         "Check-in details (which staff member and which device) are anonymised 30 days after the event ends; staff sessions and device self-test results are deleted at the same time.",
         "Committee viewer access ends 7 days after the event and its data is deleted. Sign-in sessions last 24 hours (admins), 48 hours (check-in staff) or 3 days (committee viewers); email login codes are valid for 10 minutes.",
+        "Anonymous feedback is kept to improve future events. An admin deletes any message that turns out to contain a name or personal data.",
         "If there is a security incident or a dispute, related data may be kept longer, only as long as needed to resolve it.",
       ],
     },

@@ -1,5 +1,6 @@
 import { Outlet, data, isRouteErrorResponse, redirect } from "react-router";
 import {
+  ChatBubbleLeftRightIcon,
   ClipboardDocumentListIcon,
   Cog6ToothIcon,
   EnvelopeIcon,
@@ -75,6 +76,7 @@ const NAV: AdminNavItem[] = [
   { to: "/admin/checkin", label: "Check-in", icon: QrCodeIcon, end: false },
   { to: "/admin/scanners", label: "Petugas", icon: UserGroupIcon, end: false },
   { to: "/admin/email-pengingat", label: "Email pengingat", icon: EnvelopeIcon, end: false },
+  { to: "/admin/feedback", label: "Umpan balik", icon: ChatBubbleLeftRightIcon, end: false },
   { to: "/admin/settings", label: "Pengaturan", icon: Cog6ToothIcon, end: false },
   { to: "/admin/admins", label: "Admin", icon: ShieldCheckIcon, end: false },
 ];

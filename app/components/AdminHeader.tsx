@@ -55,8 +55,8 @@ export function AdminHeader({
           className="flex shrink-0 items-center gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-4"
         >
           <img src="/logo-ppme.png" alt="PPME Den Haag" width={135} height={70} className="h-8 w-auto sm:h-9" />
-          <span className="h-6 w-px bg-slate-200 lg:hidden xl:block" aria-hidden="true" />
-          <span className="text-sm font-semibold whitespace-nowrap text-slate-900 lg:hidden xl:inline">
+          <span className="h-6 w-px bg-slate-200 lg:hidden min-[1700px]:block" aria-hidden="true" />
+          <span className="text-sm font-semibold whitespace-nowrap text-slate-900 lg:hidden min-[1700px]:inline">
             Dashboard Panitia
           </span>
         </Link>
@@ -79,7 +79,7 @@ export function AdminHeader({
               {({ isActive: active }) => (
                 <>
                   <Icon
-                    className={`size-4 ${active ? "text-brand" : "text-slate-400 group-hover:text-slate-500"}`}
+                    className={`hidden size-4 min-[1700px]:block ${active ? "text-brand" : "text-slate-400 group-hover:text-slate-500"}`}
                     aria-hidden="true"
                   />
                   {label}
