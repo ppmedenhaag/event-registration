@@ -94,6 +94,8 @@ export interface ShellArgs {
   logoSrc?: string;
   /** Trusted HTML for an edge-to-edge row between the header and the title (e.g. the event poster). */
   hero?: string;
+  /** Trusted HTML for a small-print line under the card, above the contact line (e.g. why this email arrived). */
+  footerNote?: string;
 }
 
 /** The full HTML document: logo header, eyebrow + title, salam, body, sign-off and footer. */
@@ -159,7 +161,10 @@ export function emailShell(a: ShellArgs): string {
           </td>
         </tr>
       </table>
-      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">${a.footerNote ? `
+        <tr>
+          <td class="px" style="padding:20px 20px 0 20px;font-family:${FONT};font-size:12px;line-height:19px;color:#64748B;text-align:center;">${a.footerNote}</td>
+        </tr>` : ""}
         <tr>
           <td class="px" style="padding:20px 20px 0 20px;font-family:${FONT};font-size:12px;line-height:19px;color:#64748B;text-align:center;">
             Pertanyaan? Hubungi <a href="mailto:${escapeHtml(a.contact)}" style="color:#475569;text-decoration:underline;">${escapeHtml(a.contact)}</a>.

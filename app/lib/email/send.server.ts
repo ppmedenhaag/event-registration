@@ -4,6 +4,8 @@ import { bytesToBase64 } from "../png";
 import { calendarLinks, icsAttachment } from "./calendar";
 import { qrPng } from "../qr";
 import { selfEditState } from "../self-service.server";
+import { feedbackPath } from "../feedback";
+import { feedbackInviteEmail } from "./feedback-invite";
 import {
   confirmationEmail,
   membershipPendingEmail,
@@ -14,7 +16,7 @@ import {
   type BankInfo,
 } from "./templates";
 
-export type EmailKind = "confirmation" | "payment_instructions" | "reminder" | "expired" | "membership_pending";
+export type EmailKind = "confirmation" | "payment_instructions" | "reminder" | "expired" | "membership_pending" | "feedback_invite";
 
 export interface EmailConfig {
   mode: "log" | "resend";
@@ -75,6 +77,22 @@ async function buildEmail(db: D1Database, cfg: EmailConfig, registrationId: stri
       (!reg.converted_from_member_at || reg.updated_at > reg.converted_from_member_at),
   };
   const rev = reg.edit_rev;
+
+  if (kind === "feedback_invite") {
+    // Re-checked at send time: only registrants who agreed to hear from PPME, and only while the form accepts answers.
+    if (reg.marketing_opt_in !== 1) throw new Error("Pendaftar ini tidak bersedia menerima informasi kegiatan.");
+    if (event.feedback_open !== 1) throw new Error("Formulir umpan balik sedang ditutup.");
+    if (!cfg.publicUrl) throw new Error("PUBLIC_APP_URL belum diatur (tautan formulir).");
+    const { subject, html, text } = feedbackInviteEmail({
+      event,
+      registrantName: reg.registrant_name,
+      feedbackUrl: `${cfg.publicUrl}${feedbackPath(event.slug)}`,
+      contact: cfg.replyTo,
+      origin: cfg.publicUrl,
+      assetOrigin: cfg.assetUrl,
+    });
+    return { to: reg.email, subject, html, text, attachments: [], rev };
+  }
 
   if (kind === "membership_pending") {
     if (reg.status !== "pending_membership") throw new Error("Pendaftaran ini tidak sedang menunggu validasi anggota.");

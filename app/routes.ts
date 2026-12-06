@@ -8,6 +8,8 @@ export default [
   route("privacy", "routes/privacy.tsx"),
   route("terms", "routes/terms.tsx"),
   route("e/:slug/pendaftaran-saya", "routes/my-registration.tsx"),
+  // Anonymous post-event feedback (public Worker, Turnstile, admin switch events.feedback_open).
+  route("e/:slug/feedback", "routes/feedback.tsx"),
   // Resend delivery webhook (bounces); admin Worker only, needs RESEND_WEBHOOK_SECRET (404 otherwise).
   route("webhooks/resend", "routes/webhooks.resend.ts"),
 
@@ -55,6 +57,9 @@ export default [
       route("email-pengingat", "routes/admin/email-reminder.tsx"),
       route("email-pengingat/preview", "routes/admin/email-reminder-preview.tsx"),
       route("email-pengingat/export", "routes/admin/email-reminder-export.tsx"),
+      route("feedback", "routes/admin/feedback.tsx"),
+      route("feedback/export", "routes/admin/feedback-export.tsx"),
+      route("feedback/email", "routes/admin/feedback-email.tsx"),
       route("outbox", "routes/admin/outbox.tsx"),
       route("outbox/:id/html", "routes/admin/outbox-html.tsx"),
     ]),

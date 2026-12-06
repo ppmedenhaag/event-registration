@@ -3,6 +3,7 @@ import { purgeExpiredViewers } from "./viewers.server";
 import { runRetention, type RetentionReport } from "./retention.server";
 import { auditStatement } from "./db.server";
 import { sweepCampaign } from "./campaigns.server";
+import { INVITES_PER_RUN, sendFeedbackInvites } from "./feedback.server";
 import { MAX_EMAIL_ATTEMPTS, deliverEmail, type EmailConfig, type EmailKind } from "./email/send.server";
 
 export interface JobReport {
@@ -17,6 +18,8 @@ export interface JobReport {
   retention?: RetentionReport;
   /** Campaign emails sent / left for the next run (final reminder); only present when something happened. */
   campaign?: { sent: number; deferred: number };
+  /** Feedback invitations sent / failed in this run; only present when something happened. */
+  feedbackInvites?: { sent: number; failed: number };
 }
 
 /**
@@ -114,6 +117,8 @@ export async function runDeadlineJob(db: D1Database, cfg: EmailConfig, now = new
 
   let qrUsed = 0;
   for (const row of failed) {
+    // Feedback invitations have their own paced sender below.
+    if (row.kind === "feedback_invite") continue;
     // A reminder for a registration that is no longer pending is pointless.
     if (row.kind === "reminder" || row.kind === "payment_instructions") {
       const still = await db
@@ -146,6 +151,14 @@ export async function runDeadlineJob(db: D1Database, cfg: EmailConfig, now = new
     }
     const r = await deliverEmail(db, cfg, row.registration_id, row.kind, { now });
     if (r.ok && !r.skipped) report.retried++;
+  }
+
+  // Feedback invitations (paced, budget per run). Isolated: a problem here must never stop the outbox or retention.
+  try {
+    const invites = await sendFeedbackInvites(db, cfg, INVITES_PER_RUN, now);
+    if (invites.sent || invites.failed) report.feedbackInvites = invites;
+  } catch (err) {
+    console.error("feedback invite sweep failed:", String((err as Error)?.message ?? err).slice(0, 300));
   }
 
   // Campaign emails (final reminder): leftovers of a wave while the campaign is 'sending', within the remaining QR budget.

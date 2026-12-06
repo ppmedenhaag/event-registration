@@ -5,7 +5,7 @@ export function PageShell({ children }: { children: React.ReactNode }) {
   return (
     <Backdrop>
       <main className="mx-auto max-w-6xl sm:px-6 sm:py-10 lg:py-14">
-        <article className="relative overflow-hidden border-b border-slate-200/80 bg-white/80 shadow-[0_1px_2px_rgb(15_23_42/0.04),0_24px_48px_-28px_rgb(15_23_42/0.18)] backdrop-blur-md sm:border">
+        <article className="relative overflow-clip border-b border-slate-200/80 bg-white/80 shadow-[0_1px_2px_rgb(15_23_42/0.04),0_24px_48px_-28px_rgb(15_23_42/0.18)] backdrop-blur-md sm:border">
           <div className="h-1 bg-gradient-to-r from-brand via-brand to-brand-dark" aria-hidden="true" />
           {children}
         </article>
